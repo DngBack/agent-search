@@ -1,0 +1,376 @@
+id,issue_title,issue_body,repo,commit_hash,changed_files
+pallets__flask-4045,,"Raise error when blueprint name contains a dot
+This is required since every dot is now significant since blueprints can be nested. An error was already added for endpoint names in 1.0, but should have been added for this as well.
+",pallets/flask,d8c37f43724cd9fb0870f77877b7c4c7e38a19e0,src/flask/blueprints.py
+pallets__flask-4074,,"url_for can't distinguish a blueprint mounted two times
+Based on blueprint concept, I expected it to handle relative `url_for` nicely:
+
+```
+from flask import Blueprint, Flask, url_for
+
+bp = Blueprint('foo', __name__)
+
+@bp.route('/')
+def func():
+    return url_for('.func')
+
+app = Flask(__name__)
+app.register_blueprint(bp, url_prefix='/foo')
+app.register_blueprint(bp, url_prefix='/bar')
+
+client = app.test_client()
+print client.get('/foo/').data
+print client.get('/bar/').data
+```
+
+Both prints write the URL to the first blueprint registered (`/foo/`). Is it possible to mount two times the same blueprint and make relative `url_for` work? Is this behaviour expected?
+
+",pallets/flask,a541c2ac8b05c2b23e11bd8540088fce1abc2373,src/flask/app.py; src/flask/blueprints.py; src/flask/helpers.py; src/flask/wrappers.py
+pallets__flask-4160,,"handle Decimal in json encoder
+The `simplejson` removal (#3555) decreased the flask encoding capabilities as the built-in `json` doesn't cover cases like `Decimal` types. The solution seems to be: overwrite the flask app encoder with `JSONEnconder` from `simplejson`, but this incorporates a problem for users that relies on both `Decimal` and `datetimes` as `simplejon` doesn't handle `datetimes`, while flask encoder does. The solution I found is to build a custom encoder that tests if the value is `Decimal` and gives it to `simplejson`, otherwise, handles it with the default flask app encoder. My suggestion is to incorporate a simple test in the flask encoder to add `Decimal` coverage, that would remove any residual dependency on `simplejson`. The str(decimal) was taken from: [simplejson/encoder.py#L511](https://github.com/simplejson/simplejson/blob/8bef979ad8272cbc2903970f4b9992f603d50973/simplejson/encoder.py#L511)  
+
+```python
+from flask import json as fjson
+from flask.json import JSONEncoder
+import simplejson as sjson
+import decimal
+from datetime import datetime
+
+rdatetime = datetime.strptime('1/1/2008 1:30 PM', '%m/%d/%Y %I:%M %p')
+rdecimal = decimal.Decimal(10)
+
+obj = {'datetime':rdatetime,'decimal':rdecimal}
+
+fjson.dumps(obj) #Doesn't work because of decimal
+sjson.dumps(obj) #Doesn't work because of datetimes
+```  
+The custom encoder:  
+```python
+class CustomJSONEncoder(JSONEncoder):
+    '''
+    Add Decimal coverage
+    '''
+    def default(self, o):
+        if isinstance(o, decimal.Decimal):
+            return str(o)
+        return super().default(o)
+
+app.json_encoder = CustomJSONEncoder
+```  
+
+The expected behavior is to work with both `Decimal` and `datetimes`  as it used to work on Flask version 1.1.2
+
+Environment:
+
+- Python version: 3.8.10
+- Flask version: 2.0.1 and 1.1.2
+- Simplejson(Optional) version: 3.17.2
+
+",pallets/flask,06cf349bb8b69d9946c3a6a64d32eb552cc7c28b,src/flask/json/__init__.py
+pallets__flask-4169,,"Exceptions are sometimes replaced with ""TypeError: exceptions must derive from BaseException""
+```python
+# a.py
+def create_app(): raise RuntimeError()
+```
+```
+$ FLASK_APP=a.py flask run --lazy-loading
+$ curl http://127.0.0.1:5000
+[...]
+Traceback (most recent call last):
+  File ""[...]/lib/python3.9/site-packages/flask/cli.py"", line 356, in __call__
+    self._flush_bg_loading_exception()
+  File ""[...]/lib/python3.9/site-packages/flask/cli.py"", line 344, in _flush_bg_loading_exception
+    raise exc_info
+TypeError: exceptions must derive from BaseException
+```
+
+I expected something about a RuntimeError.  `raise exc_info[1]` here worked for me https://github.com/pallets/flask/blob/7161776824734fc2797fe2b4fc974d183487ebf8/src/flask/cli.py#L342
+
+
+Environment:
+
+- Python version: 3.9.5
+- Flask version: 2.0.1
+
+",pallets/flask,66d9d4fa8d07dd50e4cb3036a9ae5f92c4693b84,src/flask/cli.py
+pallets__flask-4544,,"`flask run` rejects `--key foo.pem --cert foo.cert`
+When trying the development server, I find that `flask run --cert foo.cert --key foo.pem` works fine, but `flask run --key foo.pem --cert foo.cert` fails with:
+
+```
+Error: Invalid value for '--key': ""--cert"" must also be specified.
+```
+
+Isn't this somewhat counterintuitive?
+
+In flask/cli.py, [`_validate_key()`](https://github.com/pallets/flask/blob/3897a518014931a82c77a353e1e9c2248529b856/src/flask/cli.py#L711) function insists the certificate file should have been specified, and it feels too restrictive. But I'm not familiar with Click to contribute a pretty PR...
+
+Environment:
+
+- Python version: 3.9.10
+- Flask version: 2.0.3
+",pallets/flask,dba2be9311d2abfd1b973c6bb578f416ee771fda,src/flask/cli.py
+pallets__flask-4575,,"Move `redirect` to the `Flask` app object
+Add a `redirect` method to the `Flask` app object. Similar to functions like `flask.json.dumps`, `flask.redirect` should look for a `current_app` and call its `redirect` method. This will allow applications to override the redirect behavior.
+",pallets/flask,bd56d19b167822a9a23e2e9e2a07ccccc36baa8d,src/flask/__init__.py; src/flask/app.py; src/flask/helpers.py
+pallets__flask-4642,,"FlaskGroup does not work when nested in a click.group
+### Expected Behavior
+When using Flask CLI, I came to the case that we have a group of commands for a big program that uses `click`.
+```python
+# main group
+@click.group()
+@click.pass_context
+def my_big_cli_group(ctx):
+    pass
+
+# sub group
+@my_big_cli_group.group()
+@click.pass_context
+def my_nested_group(ctx):
+    pass
+
+# command for sub group
+@my_nested_group.command()
+@click.pass_context
+@click.option('-s', '--start', is_flag=True)
+def my_command(ctx, start):
+    click.echo(start)
+```
+
+The issue comes when nesting my flask app into the bigger group using `cls=FlaskGroup` and passing my `create_app` factory function.
+
+```python
+# flask app sub group
+@my_big_cli_group.group(cls=FlaskGroup, create_app=create_app)
+@click.pass_context
+def my_flask_app(ctx):
+    pass
+```
+
+After running my `setup.py` pointing my entry point to `'my_big_cli = path.to:my_big_cli_group'`, I should expect the app to start once I do:
+```bash
+$ my_big_cli my_flask_app run
+```
+
+### Actual Behavior
+Instead, I get a `flask.cli.NoAppException`. It seems that `create_app` does not get passed on to `Group.group` instances on `click`.
+
+```pytb
+Traceback (most recent call last):
+ File “/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py”, line 540, in list_commands
+   rv.update(info.load_app().cli.list_commands(ctx))
+ File “/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py”, line 393, in load_app
+   ‘Could not locate a Flask application. You did not provide ’
+flask.cli.NoAppException: Could not locate a Flask application. You did not provide the “FLASK_APP” environment variable, and a “wsgi.py” or “app.py” module was not found in the current directory.
+```
+
+### Work around
+If I don't nest the flask app into a group but rather make it a new `click.group`, then after changing my `setup.py` to point to this new entry point as well, everything works as expected.
+
+```python
+# flask app group
+@click.group(cls=FlaskGroup, create_app=create_app)
+@click.pass_context
+def my_flask_app(ctx):
+    pass
+```
+Then
+```bash
+$ my_flask_app run
+```
+works perfectly fine
+
+
+### Environment
+
+* Python version: 3.7.3
+* Flask version: 1.0.3
+* Werkzeug version: 0.15.4
+",pallets/flask,97298e06fe19298c3ff9d2e0ed9ba70bb3fda2c8,src/flask/app.py; src/flask/cli.py; src/flask/debughelpers.py
+pallets__flask-4935,,"Nested blueprints are not respected when mounted on subdomains
+Hello, and thanks for all your work 🙏🏻 
+
+Nested blueprints [as described in the docs](https://flask.palletsprojects.com/en/2.2.x/blueprints/#nesting-blueprints) work perfectly fine when using `url_prefix`. However, when mounting the parent blueprint using a subdomain, the child routes are not accessible.
+
+```python
+from flask import Flask
+from flask import Blueprint
+
+app = Flask(__name__)
+app.config[""SERVER_NAME""] = ""localhost:5000""
+parent = Blueprint(""parent"", __name__)
+child = Blueprint(""child"", __name__)
+
+@app.route('/')
+def index():
+    return ""index""
+
+@parent.route('/')
+def parent_index():
+    return ""parent""
+
+@child.route('/child/')
+def child_index():
+    return ""child""
+
+parent.register_blueprint(child)
+app.register_blueprint(parent, subdomain=""api"")
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
+```
+
+The index route works as expected:
+
+```
+❯ http http://localhost:5000/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 5
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:44:10 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+index
+```
+
+So does the parent route in the subdomain:
+
+```
+❯ http http://api.localhost:5000/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 6
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:44:06 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+parent
+```
+
+But the child responds with a 404:
+
+```
+❯ http http://api.localhost:5000/child/
+HTTP/1.1 404 NOT FOUND
+Connection: close
+Content-Length: 207
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:45:42 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+<!doctype html>
+<html lang=en>
+<title>404 Not Found</title>
+<h1>Not Found</h1>
+<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>
+```
+
+If we change the `subdomain=""api""` for `url_prefix=""/api""` when registering the blueprint however everything works as expected:
+
+```
+❯ http http://localhost:5000/api/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 6
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:46:53 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+parent
+
+❯ http http://localhost:5000/api/child/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 5
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:46:59 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+child
+```
+
+This was surprising to me as I expected the same nesting to apply regardless of whether the parent is mounted using a subdomain or a URL prefix. Am I missing something?
+
+Environment:
+
+- Python version: 3.10
+- Flask version: 2.2.2
+
+",pallets/flask,fa1ee7066807c21256e90089731c548b313394d2,src/flask/blueprints.py
+pallets__flask-4992,,"Add a file mode parameter to flask.Config.from_file()
+Python 3.11 introduced native TOML support with the `tomllib` package. This could work nicely with the `flask.Config.from_file()` method as an easy way to load TOML config files:
+
+```python
+app.config.from_file(""config.toml"", tomllib.load)
+```
+
+However, `tomllib.load()` takes an object readable in binary mode, while `flask.Config.from_file()` opens a file in text mode, resulting in this error:
+
+```
+TypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`
+```
+
+We can get around this with a more verbose expression, like loading from a file opened with the built-in `open()` function and passing the `dict` to `app.Config.from_mapping()`:
+
+```python
+# We have to repeat the path joining that from_file() does
+with open(os.path.join(app.config.root_path, ""config.toml""), ""rb"") as file:
+    app.config.from_mapping(tomllib.load(file))
+```
+
+But adding a file mode parameter to `flask.Config.from_file()` would enable the use of a simpler expression. E.g.:
+
+```python
+app.config.from_file(""config.toml"", tomllib.load, mode=""b"")
+```
+
+",pallets/flask,4c288bc97ea371817199908d0d9b12de9dae327e,src/flask/config.py
+pallets__flask-5014,,"Require a non-empty name for Blueprints
+Things do not work correctly if a Blueprint is given an empty name (e.g. #4944).
+It would be helpful if a `ValueError` was raised when trying to do that.
+",pallets/flask,7ee9ceb71e868944a46e1ff00b506772a53a4f1d,src/flask/blueprints.py
+pallets__flask-5063,,"Flask routes to return domain/sub-domains information
+Currently when checking **flask routes** it provides all routes but **it is no way to see which routes are assigned to which subdomain**.
+
+**Default server name:**
+SERVER_NAME: 'test.local'
+
+**Domains (sub-domains):**
+test.test.local
+admin.test.local
+test.local
+
+**Adding blueprints:**
+app.register_blueprint(admin_blueprint,url_prefix='',subdomain='admin')
+app.register_blueprint(test_subdomain_blueprint,url_prefix='',subdomain='test')
+
+
+```
+$ flask routes
+ * Tip: There are .env or .flaskenv files present. Do ""pip install python-dotenv"" to use them.
+Endpoint                                                 Methods    Rule
+-------------------------------------------------------  ---------  ------------------------------------------------
+admin_blueprint.home                                      GET        /home
+test_subdomain_blueprint.home                             GET        /home
+static                                                    GET        /static/<path:filename>
+...
+```
+
+
+**Feature request**
+It will be good to see something like below (that will make more clear which route for which subdomain, because now need to go and check configuration).
+**If it is not possible to fix routes**, can you add or tell which method(s) should be used to get below information from flask? 
+
+```
+$ flask routes
+ * Tip: There are .env or .flaskenv files present. Do ""pip install python-dotenv"" to use them.
+Domain                Endpoint                                             Methods    Rule
+-----------------   ----------------------------------------------------  ----------  ------------------------------------------------
+admin.test.local     admin_blueprint.home                                  GET        /home
+test.test.local      test_subdomain_blueprint.home                         GET        /home
+test.local           static                                                GET        /static/<path:filename>
+...
+```
+
+",pallets/flask,182ce3dd15dfa3537391c3efaf9c3ff407d134d4,src/flask/cli.py

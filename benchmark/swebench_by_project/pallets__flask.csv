@@ -1,0 +1,2089 @@
+repo,instance_id,base_commit,patch,test_patch,problem_statement,hints_text,created_at,version,FAIL_TO_PASS,PASS_TO_PASS,environment_setup_commit
+pallets/flask,pallets__flask-4045,d8c37f43724cd9fb0870f77877b7c4c7e38a19e0,"diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -188,6 +188,10 @@ def __init__(
+             template_folder=template_folder,
+             root_path=root_path,
+         )
++
++        if ""."" in name:
++            raise ValueError(""'name' may not contain a dot '.' character."")
++
+         self.name = name
+         self.url_prefix = url_prefix
+         self.subdomain = subdomain
+@@ -360,12 +364,12 @@ def add_url_rule(
+         """"""Like :meth:`Flask.add_url_rule` but for a blueprint.  The endpoint for
+         the :func:`url_for` function is prefixed with the name of the blueprint.
+         """"""
+-        if endpoint:
+-            assert ""."" not in endpoint, ""Blueprint endpoints should not contain dots""
+-        if view_func and hasattr(view_func, ""__name__""):
+-            assert (
+-                ""."" not in view_func.__name__
+-            ), ""Blueprint view function name should not contain dots""
++        if endpoint and ""."" in endpoint:
++            raise ValueError(""'endpoint' may not contain a dot '.' character."")
++
++        if view_func and hasattr(view_func, ""__name__"") and ""."" in view_func.__name__:
++            raise ValueError(""'view_func' name may not contain a dot '.' character."")
++
+         self.record(lambda s: s.add_url_rule(rule, endpoint, view_func, **options))
+ 
+     def app_template_filter(self, name: t.Optional[str] = None) -> t.Callable:
+","diff --git a/tests/test_basic.py b/tests/test_basic.py
+--- a/tests/test_basic.py
++++ b/tests/test_basic.py
+@@ -1631,7 +1631,7 @@ def something_else():
+ 
+ 
+ def test_inject_blueprint_url_defaults(app):
+-    bp = flask.Blueprint(""foo.bar.baz"", __name__, template_folder=""template"")
++    bp = flask.Blueprint(""foo"", __name__, template_folder=""template"")
+ 
+     @bp.url_defaults
+     def bp_defaults(endpoint, values):
+@@ -1644,12 +1644,12 @@ def view(page):
+     app.register_blueprint(bp)
+ 
+     values = dict()
+-    app.inject_url_defaults(""foo.bar.baz.view"", values)
++    app.inject_url_defaults(""foo.view"", values)
+     expected = dict(page=""login"")
+     assert values == expected
+ 
+     with app.test_request_context(""/somepage""):
+-        url = flask.url_for(""foo.bar.baz.view"")
++        url = flask.url_for(""foo.view"")
+     expected = ""/login""
+     assert url == expected
+ 
+diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py
+--- a/tests/test_blueprints.py
++++ b/tests/test_blueprints.py
+@@ -1,5 +1,3 @@
+-import functools
+-
+ import pytest
+ from jinja2 import TemplateNotFound
+ from werkzeug.http import parse_cache_control_header
+@@ -253,28 +251,9 @@ def test_templates_list(test_apps):
+     assert templates == [""admin/index.html"", ""frontend/index.html""]
+ 
+ 
+-def test_dotted_names(app, client):
+-    frontend = flask.Blueprint(""myapp.frontend"", __name__)
+-    backend = flask.Blueprint(""myapp.backend"", __name__)
+-
+-    @frontend.route(""/fe"")
+-    def frontend_index():
+-        return flask.url_for(""myapp.backend.backend_index"")
+-
+-    @frontend.route(""/fe2"")
+-    def frontend_page2():
+-        return flask.url_for("".frontend_index"")
+-
+-    @backend.route(""/be"")
+-    def backend_index():
+-        return flask.url_for(""myapp.frontend.frontend_index"")
+-
+-    app.register_blueprint(frontend)
+-    app.register_blueprint(backend)
+-
+-    assert client.get(""/fe"").data.strip() == b""/be""
+-    assert client.get(""/fe2"").data.strip() == b""/fe""
+-    assert client.get(""/be"").data.strip() == b""/fe""
++def test_dotted_name_not_allowed(app, client):
++    with pytest.raises(ValueError):
++        flask.Blueprint(""app.ui"", __name__)
+ 
+ 
+ def test_dotted_names_from_app(app, client):
+@@ -343,62 +322,19 @@ def index():
+ def test_route_decorator_custom_endpoint_with_dots(app, client):
+     bp = flask.Blueprint(""bp"", __name__)
+ 
+-    @bp.route(""/foo"")
+-    def foo():
+-        return flask.request.endpoint
+-
+-    try:
+-
+-        @bp.route(""/bar"", endpoint=""bar.bar"")
+-        def foo_bar():
+-            return flask.request.endpoint
+-
+-    except AssertionError:
+-        pass
+-    else:
+-        raise AssertionError(""expected AssertionError not raised"")
+-
+-    try:
+-
+-        @bp.route(""/bar/123"", endpoint=""bar.123"")
+-        def foo_bar_foo():
+-            return flask.request.endpoint
+-
+-    except AssertionError:
+-        pass
+-    else:
+-        raise AssertionError(""expected AssertionError not raised"")
+-
+-    def foo_foo_foo():
+-        pass
+-
+-    pytest.raises(
+-        AssertionError,
+-        lambda: bp.add_url_rule(""/bar/123"", endpoint=""bar.123"", view_func=foo_foo_foo),
+-    )
+-
+-    pytest.raises(
+-        AssertionError, bp.route(""/bar/123"", endpoint=""bar.123""), lambda: None
+-    )
+-
+-    foo_foo_foo.__name__ = ""bar.123""
++    with pytest.raises(ValueError):
++        bp.route(""/"", endpoint=""a.b"")(lambda: """")
+ 
+-    pytest.raises(
+-        AssertionError, lambda: bp.add_url_rule(""/bar/123"", view_func=foo_foo_foo)
+-    )
++    with pytest.raises(ValueError):
++        bp.add_url_rule(""/"", endpoint=""a.b"")
+ 
+-    bp.add_url_rule(
+-        ""/bar/456"", endpoint=""foofoofoo"", view_func=functools.partial(foo_foo_foo)
+-    )
++    def view():
++        return """"
+ 
+-    app.register_blueprint(bp, url_prefix=""/py"")
++    view.__name__ = ""a.b""
+ 
+-    assert client.get(""/py/foo"").data == b""bp.foo""
+-    # The rule's didn't actually made it through
+-    rv = client.get(""/py/bar"")
+-    assert rv.status_code == 404
+-    rv = client.get(""/py/bar/123"")
+-    assert rv.status_code == 404
++    with pytest.raises(ValueError):
++        bp.add_url_rule(""/"", view_func=view)
+ 
+ 
+ def test_endpoint_decorator(app, client):
+","Raise error when blueprint name contains a dot
+This is required since every dot is now significant since blueprints can be nested. An error was already added for endpoint names in 1.0, but should have been added for this as well.
+",,2021-05-13T21:32:41Z,2.0,"[""tests/test_blueprints.py::test_dotted_name_not_allowed"", ""tests/test_blueprints.py::test_route_decorator_custom_endpoint_with_dots""]","[""tests/test_basic.py::test_method_route_no_methods"", ""tests/test_basic.py::test_disallow_string_for_allowed_methods"", ""tests/test_basic.py::test_error_handler_unknown_code"", ""tests/test_basic.py::test_request_locals"", ""tests/test_basic.py::test_exception_propagation"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-True-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-True-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-True-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-True-False-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-False-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-False-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-False-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[None-False-False-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-True-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-True-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-True-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-True-False-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-False-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-False-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-False-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[True-False-False-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-True-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-True-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-True-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-True-False-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-False-True-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-False-True-False]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-False-False-True]"", ""tests/test_basic.py::test_werkzeug_passthrough_errors[False-False-False-False]"", ""tests/test_basic.py::test_get_method_on_g"", ""tests/test_basic.py::test_g_iteration_protocol"", ""tests/test_basic.py::test_run_defaults"", ""tests/test_basic.py::test_run_server_port"", ""tests/test_basic.py::test_run_from_config[None-None-pocoo.org:8080-pocoo.org-8080]"", ""tests/test_basic.py::test_run_from_config[localhost-None-pocoo.org:8080-localhost-8080]"", ""tests/test_basic.py::test_run_from_config[None-80-pocoo.org:8080-pocoo.org-80]"", ""tests/test_basic.py::test_run_from_config[localhost-80-pocoo.org:8080-localhost-80]"", ""tests/test_basic.py::test_run_from_config[localhost-0-localhost:8080-localhost-0]"", ""tests/test_basic.py::test_run_from_config[None-None-localhost:8080-localhost-8080]"", ""tests/test_basic.py::test_run_from_config[None-None-localhost:0-localhost-0]"", ""tests/test_basic.py::test_app_freed_on_zero_refcount"", ""tests/test_blueprints.py::test_template_filter"", ""tests/test_blueprints.py::test_add_template_filter"", ""tests/test_blueprints.py::test_template_filter_with_name"", ""tests/test_blueprints.py::test_add_template_filter_with_name"", ""tests/test_blueprints.py::test_template_test"", ""tests/test_blueprints.py::test_add_template_test"", ""tests/test_blueprints.py::test_template_test_with_name"", ""tests/test_blueprints.py::test_add_template_test_with_name"", ""tests/test_blueprints.py::test_template_global""]",4346498c85848c53843b810537b83a8f6124c9d3
+pallets/flask,pallets__flask-4074,a541c2ac8b05c2b23e11bd8540088fce1abc2373,"diff --git a/src/flask/app.py b/src/flask/app.py
+--- a/src/flask/app.py
++++ b/src/flask/app.py
+@@ -36,6 +36,7 @@
+ from .globals import g
+ from .globals import request
+ from .globals import session
++from .helpers import _split_blueprint_path
+ from .helpers import get_debug_flag
+ from .helpers import get_env
+ from .helpers import get_flashed_messages
+@@ -747,7 +748,7 @@ def update_template_context(self, context: dict) -> None:
+         ] = self.template_context_processors[None]
+         reqctx = _request_ctx_stack.top
+         if reqctx is not None:
+-            for bp in self._request_blueprints():
++            for bp in request.blueprints:
+                 if bp in self.template_context_processors:
+                     funcs = chain(funcs, self.template_context_processors[bp])
+         orig_ctx = context.copy()
+@@ -1018,6 +1019,12 @@ def register_blueprint(self, blueprint: ""Blueprint"", **options: t.Any) -> None:
+             :class:`~flask.blueprints.BlueprintSetupState`. They can be
+             accessed in :meth:`~flask.Blueprint.record` callbacks.
+ 
++        .. versionchanged:: 2.0.1
++            The ``name`` option can be used to change the (pre-dotted)
++            name the blueprint is registered with. This allows the same
++            blueprint to be registered multiple times with unique names
++            for ``url_for``.
++
+         .. versionadded:: 0.7
+         """"""
+         blueprint.register(self, options)
+@@ -1267,7 +1274,7 @@ def _find_error_handler(self, e: Exception) -> t.Optional[ErrorHandlerCallable]:
+         exc_class, code = self._get_exc_class_and_code(type(e))
+ 
+         for c in [code, None]:
+-            for name in chain(self._request_blueprints(), [None]):
++            for name in chain(request.blueprints, [None]):
+                 handler_map = self.error_handler_spec[name][c]
+ 
+                 if not handler_map:
+@@ -1788,9 +1795,14 @@ def inject_url_defaults(self, endpoint: str, values: dict) -> None:
+         .. versionadded:: 0.7
+         """"""
+         funcs: t.Iterable[URLDefaultCallable] = self.url_default_functions[None]
++
+         if ""."" in endpoint:
+-            bp = endpoint.rsplit(""."", 1)[0]
+-            funcs = chain(funcs, self.url_default_functions[bp])
++            # This is called by url_for, which can be called outside a
++            # request, can't use request.blueprints.
++            bps = _split_blueprint_path(endpoint.rpartition(""."")[0])
++            bp_funcs = chain.from_iterable(self.url_default_functions[bp] for bp in bps)
++            funcs = chain(funcs, bp_funcs)
++
+         for func in funcs:
+             func(endpoint, values)
+ 
+@@ -1831,14 +1843,14 @@ def preprocess_request(self) -> t.Optional[ResponseReturnValue]:
+         funcs: t.Iterable[URLValuePreprocessorCallable] = self.url_value_preprocessors[
+             None
+         ]
+-        for bp in self._request_blueprints():
++        for bp in request.blueprints:
+             if bp in self.url_value_preprocessors:
+                 funcs = chain(funcs, self.url_value_preprocessors[bp])
+         for func in funcs:
+             func(request.endpoint, request.view_args)
+ 
+         funcs: t.Iterable[BeforeRequestCallable] = self.before_request_funcs[None]
+-        for bp in self._request_blueprints():
++        for bp in request.blueprints:
+             if bp in self.before_request_funcs:
+                 funcs = chain(funcs, self.before_request_funcs[bp])
+         for func in funcs:
+@@ -1863,7 +1875,7 @@ def process_response(self, response: Response) -> Response:
+         """"""
+         ctx = _request_ctx_stack.top
+         funcs: t.Iterable[AfterRequestCallable] = ctx._after_request_functions
+-        for bp in self._request_blueprints():
++        for bp in request.blueprints:
+             if bp in self.after_request_funcs:
+                 funcs = chain(funcs, reversed(self.after_request_funcs[bp]))
+         if None in self.after_request_funcs:
+@@ -1902,7 +1914,7 @@ def do_teardown_request(
+         funcs: t.Iterable[TeardownCallable] = reversed(
+             self.teardown_request_funcs[None]
+         )
+-        for bp in self._request_blueprints():
++        for bp in request.blueprints:
+             if bp in self.teardown_request_funcs:
+                 funcs = chain(funcs, reversed(self.teardown_request_funcs[bp]))
+         for func in funcs:
+@@ -2074,9 +2086,3 @@ def __call__(self, environ: dict, start_response: t.Callable) -> t.Any:
+         wrapped to apply middleware.
+         """"""
+         return self.wsgi_app(environ, start_response)
+-
+-    def _request_blueprints(self) -> t.Iterable[str]:
+-        if _request_ctx_stack.top.request.blueprint is None:
+-            return []
+-        else:
+-            return reversed(_request_ctx_stack.top.request.blueprint.split("".""))
+diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -67,6 +67,7 @@ def __init__(
+         #: blueprint.
+         self.url_prefix = url_prefix
+ 
++        self.name = self.options.get(""name"", blueprint.name)
+         self.name_prefix = self.options.get(""name_prefix"", """")
+ 
+         #: A dictionary with URL defaults that is added to each and every
+@@ -96,9 +97,10 @@ def add_url_rule(
+         defaults = self.url_defaults
+         if ""defaults"" in options:
+             defaults = dict(defaults, **options.pop(""defaults""))
++
+         self.app.add_url_rule(
+             rule,
+-            f""{self.name_prefix}{self.blueprint.name}.{endpoint}"",
++            f""{self.name_prefix}.{self.name}.{endpoint}"".lstrip("".""),
+             view_func,
+             defaults=defaults,
+             **options,
+@@ -252,8 +254,16 @@ def register_blueprint(self, blueprint: ""Blueprint"", **options: t.Any) -> None:
+         arguments passed to this method will override the defaults set
+         on the blueprint.
+ 
++        .. versionchanged:: 2.0.1
++            The ``name`` option can be used to change the (pre-dotted)
++            name the blueprint is registered with. This allows the same
++            blueprint to be registered multiple times with unique names
++            for ``url_for``.
++
+         .. versionadded:: 2.0
+         """"""
++        if blueprint is self:
++            raise ValueError(""Cannot register a blueprint on itself"")
+         self._blueprints.append((blueprint, options))
+ 
+     def register(self, app: ""Flask"", options: dict) -> None:
+@@ -266,23 +276,48 @@ def register(self, app: ""Flask"", options: dict) -> None:
+             with.
+         :param options: Keyword arguments forwarded from
+             :meth:`~Flask.register_blueprint`.
+-        :param first_registration: Whether this is the first time this
+-            blueprint has been registered on the application.
++
++        .. versionchanged:: 2.0.1
++            Nested blueprints are registered with their dotted name.
++            This allows different blueprints with the same name to be
++            nested at different locations.
++
++        .. versionchanged:: 2.0.1
++            The ``name`` option can be used to change the (pre-dotted)
++            name the blueprint is registered with. This allows the same
++            blueprint to be registered multiple times with unique names
++            for ``url_for``.
++
++        .. versionchanged:: 2.0.1
++            Registering the same blueprint with the same name multiple
++            times is deprecated and will become an error in Flask 2.1.
+         """"""
+-        first_registration = False
+-
+-        if self.name in app.blueprints:
+-            assert app.blueprints[self.name] is self, (
+-                ""A name collision occurred between blueprints""
+-                f"" {self!r} and {app.blueprints[self.name]!r}.""
+-                f"" Both share the same name {self.name!r}.""
+-                f"" Blueprints that are created on the fly need unique""
+-                f"" names.""
+-            )
+-        else:
+-            app.blueprints[self.name] = self
+-            first_registration = True
++        first_registration = not any(bp is self for bp in app.blueprints.values())
++        name_prefix = options.get(""name_prefix"", """")
++        self_name = options.get(""name"", self.name)
++        name = f""{name_prefix}.{self_name}"".lstrip(""."")
++
++        if name in app.blueprints:
++            existing_at = f"" '{name}'"" if self_name != name else """"
++
++            if app.blueprints[name] is not self:
++                raise ValueError(
++                    f""The name '{self_name}' is already registered for""
++                    f"" a different blueprint{existing_at}. Use 'name='""
++                    "" to provide a unique name.""
++                )
++            else:
++                import warnings
++
++                warnings.warn(
++                    f""The name '{self_name}' is already registered for""
++                    f"" this blueprint{existing_at}. Use 'name=' to""
++                    "" provide a unique name. This will become an error""
++                    "" in Flask 2.1."",
++                    stacklevel=4,
++                )
+ 
++        app.blueprints[name] = self
+         self._got_registered_once = True
+         state = self.make_setup_state(app, options, first_registration)
+ 
+@@ -298,12 +333,11 @@ def register(self, app: ""Flask"", options: dict) -> None:
+ 
+             def extend(bp_dict, parent_dict):
+                 for key, values in bp_dict.items():
+-                    key = self.name if key is None else f""{self.name}.{key}""
+-
++                    key = name if key is None else f""{name}.{key}""
+                     parent_dict[key].extend(values)
+ 
+             for key, value in self.error_handler_spec.items():
+-                key = self.name if key is None else f""{self.name}.{key}""
++                key = name if key is None else f""{name}.{key}""
+                 value = defaultdict(
+                     dict,
+                     {
+@@ -337,7 +371,7 @@ def extend(bp_dict, parent_dict):
+             if cli_resolved_group is None:
+                 app.cli.commands.update(self.cli.commands)
+             elif cli_resolved_group is _sentinel:
+-                self.cli.name = self.name
++                self.cli.name = name
+                 app.cli.add_command(self.cli)
+             else:
+                 self.cli.name = cli_resolved_group
+@@ -354,10 +388,12 @@ def extend(bp_dict, parent_dict):
+                 bp_options[""url_prefix""] = (
+                     state.url_prefix.rstrip(""/"") + ""/"" + bp_url_prefix.lstrip(""/"")
+                 )
+-            else:
++            elif bp_url_prefix is not None:
++                bp_options[""url_prefix""] = bp_url_prefix
++            elif state.url_prefix is not None:
+                 bp_options[""url_prefix""] = state.url_prefix
+ 
+-            bp_options[""name_prefix""] = options.get(""name_prefix"", """") + self.name + "".""
++            bp_options[""name_prefix""] = name
+             blueprint.register(app, bp_options)
+ 
+     def add_url_rule(
+diff --git a/src/flask/helpers.py b/src/flask/helpers.py
+--- a/src/flask/helpers.py
++++ b/src/flask/helpers.py
+@@ -6,6 +6,7 @@
+ import warnings
+ from datetime import datetime
+ from datetime import timedelta
++from functools import lru_cache
+ from functools import update_wrapper
+ from threading import RLock
+ 
+@@ -821,3 +822,13 @@ def is_ip(value: str) -> bool:
+             return True
+ 
+     return False
++
++
++@lru_cache(maxsize=None)
++def _split_blueprint_path(name: str) -> t.List[str]:
++    out: t.List[str] = [name]
++
++    if ""."" in name:
++        out.extend(_split_blueprint_path(name.rpartition(""."")[0]))
++
++    return out
+diff --git a/src/flask/wrappers.py b/src/flask/wrappers.py
+--- a/src/flask/wrappers.py
++++ b/src/flask/wrappers.py
+@@ -6,6 +6,7 @@
+ 
+ from . import json
+ from .globals import current_app
++from .helpers import _split_blueprint_path
+ 
+ if t.TYPE_CHECKING:
+     import typing_extensions as te
+@@ -59,23 +60,54 @@ def max_content_length(self) -> t.Optional[int]:  # type: ignore
+ 
+     @property
+     def endpoint(self) -> t.Optional[str]:
+-        """"""The endpoint that matched the request.  This in combination with
+-        :attr:`view_args` can be used to reconstruct the same or a
+-        modified URL.  If an exception happened when matching, this will
+-        be ``None``.
++        """"""The endpoint that matched the request URL.
++
++        This will be ``None`` if matching failed or has not been
++        performed yet.
++
++        This in combination with :attr:`view_args` can be used to
++        reconstruct the same URL or a modified URL.
+         """"""
+         if self.url_rule is not None:
+             return self.url_rule.endpoint
+-        else:
+-            return None
++
++        return None
+ 
+     @property
+     def blueprint(self) -> t.Optional[str]:
+-        """"""The name of the current blueprint""""""
+-        if self.url_rule and ""."" in self.url_rule.endpoint:
+-            return self.url_rule.endpoint.rsplit(""."", 1)[0]
+-        else:
+-            return None
++        """"""The registered name of the current blueprint.
++
++        This will be ``None`` if the endpoint is not part of a
++        blueprint, or if URL matching failed or has not been performed
++        yet.
++
++        This does not necessarily match the name the blueprint was
++        created with. It may have been nested, or registered with a
++        different name.
++        """"""
++        endpoint = self.endpoint
++
++        if endpoint is not None and ""."" in endpoint:
++            return endpoint.rpartition(""."")[0]
++
++        return None
++
++    @property
++    def blueprints(self) -> t.List[str]:
++        """"""The registered names of the current blueprint upwards through
++        parent blueprints.
++
++        This will be an empty list if there is no current blueprint, or
++        if URL matching failed.
++
++        .. versionadded:: 2.0.1
++        """"""
++        name = self.blueprint
++
++        if name is None:
++            return []
++
++        return _split_blueprint_path(name)
+ 
+     def _load_form_data(self) -> None:
+         RequestBase._load_form_data(self)
+","diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py
+--- a/tests/test_blueprints.py
++++ b/tests/test_blueprints.py
+@@ -140,7 +140,7 @@ def bar(bar):
+         return str(bar)
+ 
+     app.register_blueprint(bp, url_prefix=""/1"", url_defaults={""bar"": 23})
+-    app.register_blueprint(bp, url_prefix=""/2"", url_defaults={""bar"": 19})
++    app.register_blueprint(bp, name=""test2"", url_prefix=""/2"", url_defaults={""bar"": 19})
+ 
+     assert client.get(""/1/foo"").data == b""23/42""
+     assert client.get(""/2/foo"").data == b""19/42""
+@@ -837,48 +837,77 @@ def grandchild_no():
+     assert client.get(""/parent/child/grandchild/no"").data == b""Grandchild no""
+ 
+ 
+-def test_nested_blueprint_url_prefix(app, client):
+-    parent = flask.Blueprint(""parent"", __name__, url_prefix=""/parent"")
+-    child = flask.Blueprint(""child"", __name__, url_prefix=""/child"")
+-    grandchild = flask.Blueprint(""grandchild"", __name__, url_prefix=""/grandchild"")
+-    apple = flask.Blueprint(""apple"", __name__, url_prefix=""/apple"")
+-
+-    @parent.route(""/"")
+-    def parent_index():
+-        return ""Parent""
++@pytest.mark.parametrize(
++    ""parent_init, child_init, parent_registration, child_registration"",
++    [
++        (""/parent"", ""/child"", None, None),
++        (""/parent"", None, None, ""/child""),
++        (None, None, ""/parent"", ""/child""),
++        (""/other"", ""/something"", ""/parent"", ""/child""),
++    ],
++)
++def test_nesting_url_prefixes(
++    parent_init,
++    child_init,
++    parent_registration,
++    child_registration,
++    app,
++    client,
++) -> None:
++    parent = flask.Blueprint(""parent"", __name__, url_prefix=parent_init)
++    child = flask.Blueprint(""child"", __name__, url_prefix=child_init)
+ 
+     @child.route(""/"")
+-    def child_index():
+-        return ""Child""
++    def index():
++        return ""index""
+ 
+-    @grandchild.route(""/"")
+-    def grandchild_index():
+-        return ""Grandchild""
++    parent.register_blueprint(child, url_prefix=child_registration)
++    app.register_blueprint(parent, url_prefix=parent_registration)
+ 
+-    @apple.route(""/"")
+-    def apple_index():
+-        return ""Apple""
++    response = client.get(""/parent/child/"")
++    assert response.status_code == 200
+ 
+-    child.register_blueprint(grandchild)
+-    child.register_blueprint(apple, url_prefix=""/orange"")  # test overwrite
+-    parent.register_blueprint(child)
+-    app.register_blueprint(parent)
+ 
+-    assert client.get(""/parent/"").data == b""Parent""
+-    assert client.get(""/parent/child/"").data == b""Child""
+-    assert client.get(""/parent/child/grandchild/"").data == b""Grandchild""
+-    assert client.get(""/parent/child/orange/"").data == b""Apple""
++def test_unique_blueprint_names(app, client) -> None:
++    bp = flask.Blueprint(""bp"", __name__)
++    bp2 = flask.Blueprint(""bp"", __name__)
+ 
++    app.register_blueprint(bp)
+ 
+-def test_nested_blueprint_url_prefix_only_parent_prefix(app, client):
+-    parent = flask.Blueprint(""parent"", __name__)
+-    child = flask.Blueprint(""child"", __name__)
++    with pytest.warns(UserWarning):
++        app.register_blueprint(bp)  # same bp, same name, warning
+ 
+-    @child.route(""/child-endpoint"")
+-    def child_index():
+-        return ""Child""
++    app.register_blueprint(bp, name=""again"")  # same bp, different name, ok
+ 
+-    parent.register_blueprint(child)
+-    app.register_blueprint(parent, url_prefix=""/parent"")
++    with pytest.raises(ValueError):
++        app.register_blueprint(bp2)  # different bp, same name, error
++
++    app.register_blueprint(bp2, name=""alt"")  # different bp, different name, ok
++
++
++def test_self_registration(app, client) -> None:
++    bp = flask.Blueprint(""bp"", __name__)
++    with pytest.raises(ValueError):
++        bp.register_blueprint(bp)
++
++
++def test_blueprint_renaming(app, client) -> None:
++    bp = flask.Blueprint(""bp"", __name__)
++    bp2 = flask.Blueprint(""bp2"", __name__)
++
++    @bp.get(""/"")
++    def index():
++        return flask.request.endpoint
++
++    @bp2.get(""/"")
++    def index2():
++        return flask.request.endpoint
++
++    bp.register_blueprint(bp2, url_prefix=""/a"", name=""sub"")
++    app.register_blueprint(bp, url_prefix=""/a"")
++    app.register_blueprint(bp, url_prefix=""/b"", name=""alt"")
+ 
+-    assert client.get(""/parent/child-endpoint"").data == b""Child""
++    assert client.get(""/a/"").data == b""bp.index""
++    assert client.get(""/b/"").data == b""alt.index""
++    assert client.get(""/a/a/"").data == b""bp.sub.index2""
++    assert client.get(""/b/a/"").data == b""alt.sub.index2""
+","url_for can't distinguish a blueprint mounted two times
+Based on blueprint concept, I expected it to handle relative `url_for` nicely:
+
+```
+from flask import Blueprint, Flask, url_for
+
+bp = Blueprint('foo', __name__)
+
+@bp.route('/')
+def func():
+    return url_for('.func')
+
+app = Flask(__name__)
+app.register_blueprint(bp, url_prefix='/foo')
+app.register_blueprint(bp, url_prefix='/bar')
+
+client = app.test_client()
+print client.get('/foo/').data
+print client.get('/bar/').data
+```
+
+Both prints write the URL to the first blueprint registered (`/foo/`). Is it possible to mount two times the same blueprint and make relative `url_for` work? Is this behaviour expected?
+
+","@iurisilvio this is expected behaviour. It won't work with absolute name (i.e. `blueprint_name.func`) either. What are you trying to do exactly? Probably you should use `request.url` instead of `url_for`.
+
+@jackunion it was just an example. I want to mount the same blueprint with different prefixes and I expect my _relative_ `url_for` to work inside my blueprint, but this is not how it works.
+
+I fixed my problem with multiple blueprints (with the same routes), but I expected `url_for` working fine with blueprints.
+
+Flask store the blueprint in a dict like `dict[blueprint.name] = blueprint`. I can change the blueprint name before register the blueprint again and it works (or override the `app.register_blueprint` to avoid name collision). I'm not sure if it really works.
+
+@iurisilvio actually, `url_for` works just fine :]
+Try `print(app.url_map)` to see all url rules.
+
+I am really curious what you're trying to do with registering the same blueprint multiple times. The restriction might seem arbitrary, but i can imagine it is in place to avoid gross misuse of Flask's blueprints.
+
+> Register a blueprint multiple times on an application with different URL rules.
+
+From http://flask.pocoo.org/docs/blueprints/
+
+> @iurisilvio this is expected behaviour. It won't work with absolute name (i.e. blueprint_name.func) either.
+
+That is not true. This is not expected behaviour, this is a supported use case.
+
+@danielchatfield have you read the question?
+
+Yes. The docs give registering a single blueprint multiple times on the same app as an ""intended use case"".
+
+The utility of that is somewhat questionable if `url_for` doesn't work properly.
+
+@untitaker I have a blueprint mounted in `/foo`, but I also want almost the same views in routes like  `/x/foo` and `/y/foo`, where `x` and `y` are sections of my app. Some users can view only `x` section, which contains lots of routes from other blueprints too. Other users can view `x`, `y` and the `/foo`, which contains data from both sections and some other things.
+
+In most cases, I'd prefer `/something/x` and `/something/y`, but this is not the case, `x` and `y` are used in several parts of my app and really makes sense in this case.
+
+I just created a blueprint factory to fix this issue for me, using different names. It works fine and is not a huge problem for me. But I consider it a bug, because it is an intended use case (@danielchatfield already quoted it). I never expected a relative `url_for` returning something from other mounted blueprint.
+
+First, i have to admit that it indeed seems to be an intended usecase.
+
+ @iurisilvio It basically seems like you're mixing code and data there. Adding a rule `/<section>/foo` and using a proper data storage for the sections seems better at first glance, but i don't want to say your solution is wrong since i don't know your usecase.
+
+Yes, I agree. This structure is weird, but it is really the right choice for my app.
+
+As I said, it was easy to workaround this issue, but if I rather mount the same blueprint in different paths. Blueprints are perfect to my use case, based on blueprint definition. Unfortunately, `url_for` breaks all my url references. Looks like a bug or at least docs deserve better explanation about this limitation.
+
+@danielchatfield this question is about `url_for`, not about registering multiple blueprints.
+
+@jackunion this issue is about the `url_for` behaviour with the same blueprint registered more than once.
+
+Two statements from blueprints docs:
+
+> Register a blueprint multiple times on an application with different URL rules.
+> 
+> Additionally if you are in a view function of a blueprint or a rendered template and you want to link to another endpoint of the same blueprint, you can use relative redirects by prefixing the endpoint with a dot only
+
+@iurisilvio and again:
+`url_for` will not work as you expect even with absolute name (i.e. blueprint_name.view_func), not only with relative name.
+It will give you the wrong url even if your blueprint is registered once but have more than one route decorator (i.e `@blueprint_name.route()`).
+If you want to know how exactly `url_for` builds url, start [here](https://github.com/mitsuhiko/flask/blob/master/flask/helpers.py#L186).
+
+@jackunion the point of this issue is that it is a bug.
+
+@jackunion we know it doesn't work, but as per the docs it should work!
+
+Hmm, this is definitely unexpected behavior, but I'm not sure what we can do about it. The problem is that the endpoint becomes `foo.func`, and while Werkzeug knows all the rules associated with an endpoint, it only uses the first one to build with.
+
+There's no information about which path to prefer. We'd need to send the url prefix to `MapAdapter.build` and use that when deciding which rule to use for the endpoint.
+
+There's also no way to know what other prefixes a blueprint was registered under, so we can't know a prefix to strip and replace with the current blueprint.
+This is really confusing. The same `Register a blueprint multiple times on an application with different URL rules` line in the docs let me to expect that utilities like `url_for` would still work, but they don't.
+
+My solution was to just nest my blueprint creation and route definition inside a `make_blueprint(blueprint_name)` factory function that could pass different `name` parameters to each `Blueprint` instance ...",2021-05-18T12:40:47Z,2.0,"[""tests/test_blueprints.py::test_unique_blueprint_names"", ""tests/test_blueprints.py::test_self_registration""]","[""tests/test_blueprints.py::test_dotted_name_not_allowed"", ""tests/test_blueprints.py::test_route_decorator_custom_endpoint_with_dots"", ""tests/test_blueprints.py::test_template_filter"", ""tests/test_blueprints.py::test_add_template_filter"", ""tests/test_blueprints.py::test_template_filter_with_name"", ""tests/test_blueprints.py::test_add_template_filter_with_name"", ""tests/test_blueprints.py::test_template_test"", ""tests/test_blueprints.py::test_add_template_test"", ""tests/test_blueprints.py::test_template_test_with_name"", ""tests/test_blueprints.py::test_add_template_test_with_name"", ""tests/test_blueprints.py::test_template_global""]",4346498c85848c53843b810537b83a8f6124c9d3
+pallets/flask,pallets__flask-4160,06cf349bb8b69d9946c3a6a64d32eb552cc7c28b,"diff --git a/src/flask/json/__init__.py b/src/flask/json/__init__.py
+--- a/src/flask/json/__init__.py
++++ b/src/flask/json/__init__.py
+@@ -1,3 +1,4 @@
++import decimal
+ import io
+ import json as _json
+ import typing as t
+@@ -47,7 +48,7 @@ def default(self, o: t.Any) -> t.Any:
+         """"""
+         if isinstance(o, date):
+             return http_date(o)
+-        if isinstance(o, uuid.UUID):
++        if isinstance(o, (decimal.Decimal, uuid.UUID)):
+             return str(o)
+         if dataclasses and dataclasses.is_dataclass(o):
+             return dataclasses.asdict(o)
+@@ -117,6 +118,9 @@ def dumps(obj: t.Any, app: t.Optional[""Flask""] = None, **kwargs: t.Any) -> str:
+         or defaults.
+     :param kwargs: Extra arguments passed to :func:`json.dumps`.
+ 
++    .. versionchanged:: 2.0.2
++        :class:`decimal.Decimal` is supported by converting to a string.
++
+     .. versionchanged:: 2.0
+         ``encoding`` is deprecated and will be removed in Flask 2.1.
+ 
+@@ -324,6 +328,9 @@ def get_current_user():
+     debug mode or if :data:`JSONIFY_PRETTYPRINT_REGULAR` is ``True``,
+     the output will be formatted to be easier to read.
+ 
++    .. versionchanged:: 2.0.2
++        :class:`decimal.Decimal` is supported by converting to a string.
++
+     .. versionchanged:: 0.11
+         Added support for serializing top-level arrays. This introduces
+         a security risk in ancient browsers. See :ref:`security-json`.
+","diff --git a/tests/test_json.py b/tests/test_json.py
+--- a/tests/test_json.py
++++ b/tests/test_json.py
+@@ -1,4 +1,5 @@
+ import datetime
++import decimal
+ import io
+ import uuid
+ 
+@@ -187,6 +188,11 @@ def test_jsonify_uuid_types(app, client):
+     assert rv_uuid == test_uuid
+ 
+ 
++def test_json_decimal():
++    rv = flask.json.dumps(decimal.Decimal(""0.003""))
++    assert rv == '""0.003""'
++
++
+ def test_json_attr(app, client):
+     @app.route(""/add"", methods=[""POST""])
+     def add():
+","handle Decimal in json encoder
+The `simplejson` removal (#3555) decreased the flask encoding capabilities as the built-in `json` doesn't cover cases like `Decimal` types. The solution seems to be: overwrite the flask app encoder with `JSONEnconder` from `simplejson`, but this incorporates a problem for users that relies on both `Decimal` and `datetimes` as `simplejon` doesn't handle `datetimes`, while flask encoder does. The solution I found is to build a custom encoder that tests if the value is `Decimal` and gives it to `simplejson`, otherwise, handles it with the default flask app encoder. My suggestion is to incorporate a simple test in the flask encoder to add `Decimal` coverage, that would remove any residual dependency on `simplejson`. The str(decimal) was taken from: [simplejson/encoder.py#L511](https://github.com/simplejson/simplejson/blob/8bef979ad8272cbc2903970f4b9992f603d50973/simplejson/encoder.py#L511)  
+
+```python
+from flask import json as fjson
+from flask.json import JSONEncoder
+import simplejson as sjson
+import decimal
+from datetime import datetime
+
+rdatetime = datetime.strptime('1/1/2008 1:30 PM', '%m/%d/%Y %I:%M %p')
+rdecimal = decimal.Decimal(10)
+
+obj = {'datetime':rdatetime,'decimal':rdecimal}
+
+fjson.dumps(obj) #Doesn't work because of decimal
+sjson.dumps(obj) #Doesn't work because of datetimes
+```  
+The custom encoder:  
+```python
+class CustomJSONEncoder(JSONEncoder):
+    '''
+    Add Decimal coverage
+    '''
+    def default(self, o):
+        if isinstance(o, decimal.Decimal):
+            return str(o)
+        return super().default(o)
+
+app.json_encoder = CustomJSONEncoder
+```  
+
+The expected behavior is to work with both `Decimal` and `datetimes`  as it used to work on Flask version 1.1.2
+
+Environment:
+
+- Python version: 3.8.10
+- Flask version: 2.0.1 and 1.1.2
+- Simplejson(Optional) version: 3.17.2
+
+","hey, I'd like to work on this issue. ",2021-06-19T12:01:43Z,2.0,"[""tests/test_json.py::test_json_decimal""]","[""tests/test_json.py::test_json_as_unicode[True-\""\\\\u2603\""]"", ""tests/test_json.py::test_json_as_unicode[False-\""\\u2603\""]"", ""tests/test_json.py::test_json_dump_to_file"", ""tests/test_json.py::test_jsonify_aware_datetimes[tz0]"", ""tests/test_json.py::test_jsonify_aware_datetimes[tz1]"", ""tests/test_json.py::test_jsonify_aware_datetimes[tz2]"", ""tests/test_json.py::test_html_method""]",4346498c85848c53843b810537b83a8f6124c9d3
+pallets/flask,pallets__flask-4169,66d9d4fa8d07dd50e4cb3036a9ae5f92c4693b84,"diff --git a/src/flask/cli.py b/src/flask/cli.py
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -312,7 +312,7 @@ def __init__(self, loader, use_eager_loading=None):
+         self.loader = loader
+         self._app = None
+         self._lock = Lock()
+-        self._bg_loading_exc_info = None
++        self._bg_loading_exc = None
+ 
+         if use_eager_loading is None:
+             use_eager_loading = os.environ.get(""WERKZEUG_RUN_MAIN"") != ""true""
+@@ -328,23 +328,24 @@ def _load_app():
+             with self._lock:
+                 try:
+                     self._load_unlocked()
+-                except Exception:
+-                    self._bg_loading_exc_info = sys.exc_info()
++                except Exception as e:
++                    self._bg_loading_exc = e
+ 
+         t = Thread(target=_load_app, args=())
+         t.start()
+ 
+     def _flush_bg_loading_exception(self):
+         __traceback_hide__ = True  # noqa: F841
+-        exc_info = self._bg_loading_exc_info
+-        if exc_info is not None:
+-            self._bg_loading_exc_info = None
+-            raise exc_info
++        exc = self._bg_loading_exc
++
++        if exc is not None:
++            self._bg_loading_exc = None
++            raise exc
+ 
+     def _load_unlocked(self):
+         __traceback_hide__ = True  # noqa: F841
+         self._app = rv = self.loader()
+-        self._bg_loading_exc_info = None
++        self._bg_loading_exc = None
+         return rv
+ 
+     def __call__(self, environ, start_response):
+","diff --git a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -17,6 +17,7 @@
+ from flask import current_app
+ from flask import Flask
+ from flask.cli import AppGroup
++from flask.cli import DispatchingApp
+ from flask.cli import dotenv
+ from flask.cli import find_best_app
+ from flask.cli import FlaskGroup
+@@ -310,6 +311,23 @@ def create_app():
+     assert app.name == ""testapp""
+ 
+ 
++def test_lazy_load_error(monkeypatch):
++    """"""When using lazy loading, the correct exception should be
++    re-raised.
++    """"""
++
++    class BadExc(Exception):
++        pass
++
++    def bad_load():
++        raise BadExc
++
++    lazy = DispatchingApp(bad_load, use_eager_loading=False)
++
++    with pytest.raises(BadExc):
++        lazy._flush_bg_loading_exception()
++
++
+ def test_with_appcontext(runner):
+     @click.command()
+     @with_appcontext
+","Exceptions are sometimes replaced with ""TypeError: exceptions must derive from BaseException""
+```python
+# a.py
+def create_app(): raise RuntimeError()
+```
+```
+$ FLASK_APP=a.py flask run --lazy-loading
+$ curl http://127.0.0.1:5000
+[...]
+Traceback (most recent call last):
+  File ""[...]/lib/python3.9/site-packages/flask/cli.py"", line 356, in __call__
+    self._flush_bg_loading_exception()
+  File ""[...]/lib/python3.9/site-packages/flask/cli.py"", line 344, in _flush_bg_loading_exception
+    raise exc_info
+TypeError: exceptions must derive from BaseException
+```
+
+I expected something about a RuntimeError.  `raise exc_info[1]` here worked for me https://github.com/pallets/flask/blob/7161776824734fc2797fe2b4fc974d183487ebf8/src/flask/cli.py#L342
+
+
+Environment:
+
+- Python version: 3.9.5
+- Flask version: 2.0.1
+
+","I am seeing this too. I just started a new flask project.
+for me it was because i had the same function names for the same endpoint",2021-06-22T23:57:43Z,2.0,"[""tests/test_cli.py::test_lazy_load_error""]","[""tests/test_cli.py::test_prepare_import[test-path0-test]"", ""tests/test_cli.py::test_prepare_import[test.py-path1-test]"", ""tests/test_cli.py::test_prepare_import[a/test-path2-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__.py-path3-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__-path4-test]"", ""tests/test_cli.py::test_prepare_import[value5-path5-cliapp.inner1]"", ""tests/test_cli.py::test_prepare_import[value6-path6-cliapp.inner1.inner2]"", ""tests/test_cli.py::test_prepare_import[test.a.b-path7-test.a.b]"", ""tests/test_cli.py::test_prepare_import[value8-path8-cliapp.app]"", ""tests/test_cli.py::test_prepare_import[value9-path9-cliapp.message.txt]"", ""tests/test_cli.py::test_with_appcontext"", ""tests/test_cli.py::test_appgroup"", ""tests/test_cli.py::TestRoutes::test_sort"", ""tests/test_cli.py::test_load_dotenv"", ""tests/test_cli.py::test_dotenv_path"", ""tests/test_cli.py::test_dotenv_optional"", ""tests/test_cli.py::test_disable_dotenv_from_env"", ""tests/test_cli.py::test_run_cert_path"", ""tests/test_cli.py::test_run_cert_adhoc"", ""tests/test_cli.py::test_run_cert_import"", ""tests/test_cli.py::test_run_cert_no_ssl"", ""tests/test_cli.py::test_cli_blueprints"", ""tests/test_cli.py::test_cli_empty"", ""tests/test_cli.py::test_click_7_deprecated""]",4346498c85848c53843b810537b83a8f6124c9d3
+pallets/flask,pallets__flask-4544,dba2be9311d2abfd1b973c6bb578f416ee771fda,"diff --git a/src/flask/cli.py b/src/flask/cli.py
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -763,7 +763,10 @@ def convert(self, value, param, ctx):
+ @click.option(""--host"", ""-h"", default=""127.0.0.1"", help=""The interface to bind to."")
+ @click.option(""--port"", ""-p"", default=5000, help=""The port to bind to."")
+ @click.option(
+-    ""--cert"", type=CertParamType(), help=""Specify a certificate file to use HTTPS.""
++    ""--cert"",
++    type=CertParamType(),
++    help=""Specify a certificate file to use HTTPS."",
++    is_eager=True,
+ )
+ @click.option(
+     ""--key"",
+","diff --git a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -553,9 +553,14 @@ def test_run_cert_path():
+     with pytest.raises(click.BadParameter):
+         run_command.make_context(""run"", [""--key"", __file__])
+ 
++    # cert specified first
+     ctx = run_command.make_context(""run"", [""--cert"", __file__, ""--key"", __file__])
+     assert ctx.params[""cert""] == (__file__, __file__)
+ 
++    # key specified first
++    ctx = run_command.make_context(""run"", [""--key"", __file__, ""--cert"", __file__])
++    assert ctx.params[""cert""] == (__file__, __file__)
++
+ 
+ def test_run_cert_adhoc(monkeypatch):
+     monkeypatch.setitem(sys.modules, ""cryptography"", None)
+","`flask run` rejects `--key foo.pem --cert foo.cert`
+When trying the development server, I find that `flask run --cert foo.cert --key foo.pem` works fine, but `flask run --key foo.pem --cert foo.cert` fails with:
+
+```
+Error: Invalid value for '--key': ""--cert"" must also be specified.
+```
+
+Isn't this somewhat counterintuitive?
+
+In flask/cli.py, [`_validate_key()`](https://github.com/pallets/flask/blob/3897a518014931a82c77a353e1e9c2248529b856/src/flask/cli.py#L711) function insists the certificate file should have been specified, and it feels too restrictive. But I'm not familiar with Click to contribute a pretty PR...
+
+Environment:
+
+- Python version: 3.9.10
+- Flask version: 2.0.3
+","I am humbled to share my findings using `click`. Apparently, the order of arguments being passed to the `cli` seems to matter in `click`(not sure whether or not it is intentional).  I've found that the context manager only keeps track of the first option being passed. Take the following as an example:
+
+```python
+import click
+
+options = set()
+
+def orders_params(ctx, param, value):
+    global options
+    print(ctx.params.items())
+    options.add((param, value))
+
+@click.command()
+@click.option(""--foo"", required=True, multiple=True, callback=orders_params)
+@click.option(""--bar"", required=True, multiple=True, callback=orders_params)
+def run_command(*, foo, bar):
+    print(""Parameters order:"")
+    for param, val in options:
+        print(""   "" + param.name + str(val))
+
+if __name__ == ""__main__"":
+    run_command()
+```
+
+After running the above script, it generates different results depending on the ordering:
+
+```sh
+(.venv) ➜  ✗ python3 cli.py --foo foo --bar bar
+dict_items([])
+dict_items([('foo', None)])
+Parameters order:
+   bar('bar',)
+   foo('foo',)
+
+(.venv) ➜  ✗ python3 cli.py --bar bar --foo foo
+dict_items([])
+dict_items([('bar', None)])
+Parameters order:
+   foo('foo',)
+   bar('bar',)
+```
+
+As you may notice, the output generated from the first command, the `ctx` object holds only the first option ` foo` after two callbacks being triggered. Similarly, the `ctx` object in the command contains only the first option `bar`.
+
+With that noted, running `flask run --cert foo.cert --key foo.pem` and `flask run --key foo.pem --cert foo.cert` would result in different behavious.
+
+Running the latter would result in `cert` being `None`:
+
+https://github.com/pallets/flask/blob/4843590c4a7f2225fd18bd10963139a6f29a2a59/src/flask/cli.py#L723
+
+And it will trigger the following case:
+
+https://github.com/pallets/flask/blob/4843590c4a7f2225fd18bd10963139a6f29a2a59/src/flask/cli.py#L738-L739
+
+IMHO, adding support for this edge case would require overriding the `parse_args` method of the `click.Command` and passing it in the decorator.
+
+```python
+@click.command(..., cls=OrderParams)
+                                   ^___ this argument
+```
+
+and OrderParams is some kind of class that inherits from `click.Command` to override the `parse_args` method.
+
+```python
+class OrderParams(click.Command)
+  parse_args(self, ctx: click.core.Context, args: List[str]) -> List[str]:
+    # custom logic goes here
+```
+
+Hopefully, the above info can help resolve the issue.
+Well, it's worth making the `_validate_cert` function. And for `--cert` option set `callback=_validate_cert`. Just a humble guess
+No, implementing custom `Command.parse_args` is not the way to solve this.
+@davidism, how do you like my thoughts?
+Now I thought that this is not very good, because. the code is almost identical to `_validate_key`...
+I also wanted to add that I didn't mean to change the option type, I just want to add a new callback without changing the option type for `--cert`",2022-04-18T13:39:46Z,2.1,"[""tests/test_cli.py::test_run_cert_path""]","[""tests/test_cli.py::test_cli_name"", ""tests/test_cli.py::test_find_best_app"", ""tests/test_cli.py::test_prepare_import[test-path0-test]"", ""tests/test_cli.py::test_prepare_import[test.py-path1-test]"", ""tests/test_cli.py::test_prepare_import[a/test-path2-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__.py-path3-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__-path4-test]"", ""tests/test_cli.py::test_prepare_import[value5-path5-cliapp.inner1]"", ""tests/test_cli.py::test_prepare_import[value6-path6-cliapp.inner1.inner2]"", ""tests/test_cli.py::test_prepare_import[test.a.b-path7-test.a.b]"", ""tests/test_cli.py::test_prepare_import[value8-path8-cliapp.app]"", ""tests/test_cli.py::test_prepare_import[value9-path9-cliapp.message.txt]"", ""tests/test_cli.py::test_locate_app[cliapp.app-None-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.app-testapp-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-None-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app()-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app2(\""foo\"","", ""tests/test_cli.py::test_locate_app[cliapp.factory-"", ""tests/test_cli.py::test_locate_app_raises[notanapp.py-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp/app-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.app-notanapp]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app2(\""foo\"")]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app(]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-no_app]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.importerrorapp-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.message.txt-None]"", ""tests/test_cli.py::test_locate_app_suppress_raise"", ""tests/test_cli.py::test_get_version"", ""tests/test_cli.py::test_scriptinfo"", ""tests/test_cli.py::test_lazy_load_error"", ""tests/test_cli.py::test_with_appcontext"", ""tests/test_cli.py::test_appgroup"", ""tests/test_cli.py::test_flaskgroup"", ""tests/test_cli.py::test_flaskgroup_debug[True]"", ""tests/test_cli.py::test_flaskgroup_debug[False]"", ""tests/test_cli.py::test_no_command_echo_loading_error"", ""tests/test_cli.py::test_help_echo_loading_error"", ""tests/test_cli.py::test_help_echo_exception"", ""tests/test_cli.py::TestRoutes::test_simple"", ""tests/test_cli.py::TestRoutes::test_all_methods"", ""tests/test_cli.py::TestRoutes::test_no_routes"", ""tests/test_cli.py::test_load_dotenv"", ""tests/test_cli.py::test_dotenv_path"", ""tests/test_cli.py::test_dotenv_optional"", ""tests/test_cli.py::test_disable_dotenv_from_env"", ""tests/test_cli.py::test_run_cert_adhoc"", ""tests/test_cli.py::test_run_cert_import"", ""tests/test_cli.py::test_run_cert_no_ssl"", ""tests/test_cli.py::test_cli_blueprints"", ""tests/test_cli.py::test_cli_empty""]",ebc0d30dd1cf21b13569d65e4337d4706e3fd17e
+pallets/flask,pallets__flask-4575,bd56d19b167822a9a23e2e9e2a07ccccc36baa8d,"diff --git a/src/flask/__init__.py b/src/flask/__init__.py
+--- a/src/flask/__init__.py
++++ b/src/flask/__init__.py
+@@ -1,7 +1,6 @@
+ from markupsafe import escape
+ from markupsafe import Markup
+ from werkzeug.exceptions import abort as abort
+-from werkzeug.utils import redirect as redirect
+ 
+ from . import json as json
+ from .app import Flask as Flask
+@@ -23,6 +22,7 @@
+ from .helpers import get_flashed_messages as get_flashed_messages
+ from .helpers import get_template_attribute as get_template_attribute
+ from .helpers import make_response as make_response
++from .helpers import redirect as redirect
+ from .helpers import send_file as send_file
+ from .helpers import send_from_directory as send_from_directory
+ from .helpers import stream_with_context as stream_with_context
+diff --git a/src/flask/app.py b/src/flask/app.py
+--- a/src/flask/app.py
++++ b/src/flask/app.py
+@@ -22,6 +22,7 @@
+ from werkzeug.routing import RequestRedirect
+ from werkzeug.routing import RoutingException
+ from werkzeug.routing import Rule
++from werkzeug.utils import redirect as _wz_redirect
+ from werkzeug.wrappers import Response as BaseResponse
+ 
+ from . import cli
+@@ -1630,6 +1631,16 @@ def async_to_sync(
+ 
+         return asgiref_async_to_sync(func)
+ 
++    def redirect(self, location: str, code: int = 302) -> BaseResponse:
++        """"""Create a redirect response object.
++
++        :param location: the url of the redirect
++        :param code: http return code
++
++        .. versionadded:: 2.2
++        """"""
++        return _wz_redirect(location, code=code, Response=self.response_class)
++
+     def make_response(self, rv: ResponseReturnValue) -> Response:
+         """"""Convert the return value from a view function to an instance of
+         :attr:`response_class`.
+diff --git a/src/flask/helpers.py b/src/flask/helpers.py
+--- a/src/flask/helpers.py
++++ b/src/flask/helpers.py
+@@ -12,6 +12,7 @@
+ import werkzeug.utils
+ from werkzeug.routing import BuildError
+ from werkzeug.urls import url_quote
++from werkzeug.utils import redirect as _wz_redirect
+ 
+ from .globals import _app_ctx_stack
+ from .globals import _request_ctx_stack
+@@ -21,6 +22,7 @@
+ from .signals import message_flashed
+ 
+ if t.TYPE_CHECKING:  # pragma: no cover
++    from werkzeug.wrappers import Response as BaseResponse
+     from .wrappers import Response
+ 
+ 
+@@ -340,6 +342,28 @@ def external_url_handler(error, endpoint, values):
+     return rv
+ 
+ 
++def redirect(
++    location: str, code: int = 302, Response: t.Optional[t.Type[""BaseResponse""]] = None
++) -> ""BaseResponse"":
++    """"""Create a redirect response object.
++
++    If :data:`~flask.current_app` is available, it will use
++    :meth:`~flask.app.Flask.redirect`, otherwise it will use
++    :func:`werkzeug.utils.redirect`.
++
++    :param location: The URL to redirect to.
++    :param code: The status code for the redirect.
++    :param Response: The response class to use. Not used when
++        ``current_app`` is active, which uses ``app.response_class``.
++
++    .. versionadded:: 2.2
++    """"""
++    if current_app:
++        return current_app.redirect(location, code=code)
++
++    return _wz_redirect(location, code=code, Response=Response)
++
++
+ def get_template_attribute(template_name: str, attribute: str) -> t.Any:
+     """"""Loads a macro (or variable) a template exports.  This can be used to
+     invoke a macro from within Python code.  If you for example have a
+","diff --git a/tests/test_helpers.py b/tests/test_helpers.py
+--- a/tests/test_helpers.py
++++ b/tests/test_helpers.py
+@@ -158,6 +158,22 @@ def post(self):
+         assert flask.url_for(""myview"", _method=""POST"") == ""/myview/create""
+ 
+ 
++def test_redirect_no_app():
++    response = flask.redirect(""https://localhost"", 307)
++    assert response.location == ""https://localhost""
++    assert response.status_code == 307
++
++
++def test_redirect_with_app(app):
++    def redirect(location, code=302):
++        raise ValueError
++
++    app.redirect = redirect
++
++    with app.app_context(), pytest.raises(ValueError):
++        flask.redirect(""other"")
++
++
+ class TestNoImports:
+     """"""Test Flasks are created without import.
+ 
+","Move `redirect` to the `Flask` app object
+Add a `redirect` method to the `Flask` app object. Similar to functions like `flask.json.dumps`, `flask.redirect` should look for a `current_app` and call its `redirect` method. This will allow applications to override the redirect behavior.
+",I'm at the sprint and will start on this.,2022-05-02T16:46:41Z,2.2,"[""tests/test_helpers.py::test_redirect_with_app""]","[""tests/test_helpers.py::test_redirect_no_app"", ""tests/test_helpers.py::TestNoImports::test_name_with_import_error"", ""tests/test_helpers.py::TestHelpers::test_get_debug_flag[-False-False]"", ""tests/test_helpers.py::TestHelpers::test_get_debug_flag[0-False-False]"", ""tests/test_helpers.py::TestHelpers::test_get_debug_flag[False-False-False]"", ""tests/test_helpers.py::TestHelpers::test_get_debug_flag[No-False-False]"", ""tests/test_helpers.py::TestHelpers::test_get_debug_flag[True-True-True]"", ""tests/test_helpers.py::TestHelpers::test_get_env[-production-False]"", ""tests/test_helpers.py::TestHelpers::test_get_env[production-production-False]"", ""tests/test_helpers.py::TestHelpers::test_get_env[development-development-True]"", ""tests/test_helpers.py::TestHelpers::test_get_env[other-other-False]"", ""tests/test_helpers.py::TestHelpers::test_open_resource[r]"", ""tests/test_helpers.py::TestHelpers::test_open_resource[rb]"", ""tests/test_helpers.py::TestHelpers::test_open_resource[rt]"", ""tests/test_helpers.py::TestHelpers::test_open_resource_exceptions[w]"", ""tests/test_helpers.py::TestHelpers::test_open_resource_exceptions[x]"", ""tests/test_helpers.py::TestHelpers::test_open_resource_exceptions[a]"", ""tests/test_helpers.py::TestHelpers::test_open_resource_exceptions[r+]""]",98ca00d54532bfdf858fe663f8fb3cc260c2048b
+pallets/flask,pallets__flask-4642,97298e06fe19298c3ff9d2e0ed9ba70bb3fda2c8,"diff --git a/src/flask/app.py b/src/flask/app.py
+--- a/src/flask/app.py
++++ b/src/flask/app.py
+@@ -10,6 +10,7 @@
+ from threading import Lock
+ from types import TracebackType
+ 
++import click
+ from werkzeug.datastructures import Headers
+ from werkzeug.datastructures import ImmutableDict
+ from werkzeug.exceptions import Aborter
+@@ -23,6 +24,7 @@
+ from werkzeug.routing import RequestRedirect
+ from werkzeug.routing import RoutingException
+ from werkzeug.routing import Rule
++from werkzeug.serving import is_running_from_reloader
+ from werkzeug.urls import url_quote
+ from werkzeug.utils import redirect as _wz_redirect
+ from werkzeug.wrappers import Response as BaseResponse
+@@ -908,12 +910,18 @@ def run(
+             The default port is now picked from the ``SERVER_NAME``
+             variable.
+         """"""
+-        # Change this into a no-op if the server is invoked from the
+-        # command line. Have a look at cli.py for more information.
++        # Ignore this call so that it doesn't start another server if
++        # the 'flask run' command is used.
+         if os.environ.get(""FLASK_RUN_FROM_CLI"") == ""true"":
+-            from .debughelpers import explain_ignored_app_run
++            if not is_running_from_reloader():
++                click.secho(
++                    "" * Ignoring a call to 'app.run()', the server is""
++                    "" already being run with the 'flask run' command.\n""
++                    ""   Only call 'app.run()' in an 'if __name__ ==""
++                    ' ""__main__""\' guard.',
++                    fg=""red"",
++                )
+ 
+-            explain_ignored_app_run()
+             return
+ 
+         if get_load_dotenv(load_dotenv):
+diff --git a/src/flask/cli.py b/src/flask/cli.py
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -5,12 +5,14 @@
+ import re
+ import sys
+ import traceback
++import typing as t
+ from functools import update_wrapper
+ from operator import attrgetter
+ from threading import Lock
+ from threading import Thread
+ 
+ import click
++from werkzeug.serving import is_running_from_reloader
+ from werkzeug.utils import import_string
+ 
+ from .globals import current_app
+@@ -273,7 +275,7 @@ def __init__(self, loader, use_eager_loading=None):
+         self._bg_loading_exc = None
+ 
+         if use_eager_loading is None:
+-            use_eager_loading = os.environ.get(""WERKZEUG_RUN_MAIN"") != ""true""
++            use_eager_loading = not is_running_from_reloader()
+ 
+         if use_eager_loading:
+             self._load_unlocked()
+@@ -477,7 +479,13 @@ def __init__(
+         if add_version_option:
+             params.append(version_option)
+ 
+-        AppGroup.__init__(self, params=params, **extra)
++        if ""context_settings"" not in extra:
++            extra[""context_settings""] = {}
++
++        extra[""context_settings""].setdefault(""auto_envvar_prefix"", ""FLASK"")
++
++        super().__init__(params=params, **extra)
++
+         self.create_app = create_app
+         self.load_dotenv = load_dotenv
+         self.set_debug_flag = set_debug_flag
+@@ -545,26 +553,22 @@ def list_commands(self, ctx):
+ 
+         return sorted(rv)
+ 
+-    def main(self, *args, **kwargs):
+-        # Set a global flag that indicates that we were invoked from the
+-        # command line interface. This is detected by Flask.run to make the
+-        # call into a no-op. This is necessary to avoid ugly errors when the
+-        # script that is loaded here also attempts to start a server.
+-        os.environ[""FLASK_RUN_FROM_CLI""] = ""true""
+-
++    def make_context(
++        self,
++        info_name: t.Optional[str],
++        args: t.List[str],
++        parent: t.Optional[click.Context] = None,
++        **extra: t.Any,
++    ) -> click.Context:
+         if get_load_dotenv(self.load_dotenv):
+             load_dotenv()
+ 
+-        obj = kwargs.get(""obj"")
+-
+-        if obj is None:
+-            obj = ScriptInfo(
++        if ""obj"" not in extra and ""obj"" not in self.context_settings:
++            extra[""obj""] = ScriptInfo(
+                 create_app=self.create_app, set_debug_flag=self.set_debug_flag
+             )
+ 
+-        kwargs[""obj""] = obj
+-        kwargs.setdefault(""auto_envvar_prefix"", ""FLASK"")
+-        return super().main(*args, **kwargs)
++        return super().make_context(info_name, args, parent=parent, **extra)
+ 
+ 
+ def _path_is_ancestor(path, other):
+@@ -637,7 +641,7 @@ def show_server_banner(env, debug, app_import_path, eager_loading):
+     """"""Show extra startup messages the first time the server is run,
+     ignoring the reloader.
+     """"""
+-    if os.environ.get(""WERKZEUG_RUN_MAIN"") == ""true"":
++    if is_running_from_reloader():
+         return
+ 
+     if app_import_path is not None:
+@@ -653,10 +657,10 @@ def show_server_banner(env, debug, app_import_path, eager_loading):
+     if env == ""production"":
+         click.secho(
+             ""   WARNING: This is a development server. Do not use it in""
+-            "" a production deployment."",
++            "" a production deployment.\n   Use a production WSGI server""
++            "" instead."",
+             fg=""red"",
+         )
+-        click.secho(""   Use a production WSGI server instead."", dim=True)
+ 
+     if debug is not None:
+         click.echo(f"" * Debug mode: {'on' if debug else 'off'}"")
+@@ -963,6 +967,7 @@ def routes_command(sort: str, all_methods: bool) -> None:
+ 
+ 
+ cli = FlaskGroup(
++    name=""flask"",
+     help=""""""\
+ A general utility script for Flask applications.
+ 
+@@ -978,7 +983,7 @@ def routes_command(sort: str, all_methods: bool) -> None:
+ """""".format(
+         cmd=""export"" if os.name == ""posix"" else ""set"",
+         prefix=""$ "" if os.name == ""posix"" else ""> "",
+-    )
++    ),
+ )
+ 
+ 
+diff --git a/src/flask/debughelpers.py b/src/flask/debughelpers.py
+--- a/src/flask/debughelpers.py
++++ b/src/flask/debughelpers.py
+@@ -1,6 +1,4 @@
+-import os
+ import typing as t
+-from warnings import warn
+ 
+ from .app import Flask
+ from .blueprints import Blueprint
+@@ -159,16 +157,3 @@ def explain_template_loading_attempts(app: Flask, template, attempts) -> None:
+         info.append(""  See https://flask.palletsprojects.com/blueprints/#templates"")
+ 
+     app.logger.info(""\n"".join(info))
+-
+-
+-def explain_ignored_app_run() -> None:
+-    if os.environ.get(""WERKZEUG_RUN_MAIN"") != ""true"":
+-        warn(
+-            Warning(
+-                ""Silently ignoring app.run() because the application is""
+-                "" run from the flask command line executable. Consider""
+-                ' putting app.run() behind an if __name__ == ""__main__""'
+-                "" guard to silence this warning.""
+-            ),
+-            stacklevel=3,
+-        )
+","diff --git a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -388,6 +388,19 @@ def test():
+     assert result.output == f""{not set_debug_flag}\n""
+ 
+ 
++def test_flaskgroup_nested(app, runner):
++    cli = click.Group(""cli"")
++    flask_group = FlaskGroup(name=""flask"", create_app=lambda: app)
++    cli.add_command(flask_group)
++
++    @flask_group.command()
++    def show():
++        click.echo(current_app.name)
++
++    result = runner.invoke(cli, [""flask"", ""show""])
++    assert result.output == ""flask_test\n""
++
++
+ def test_no_command_echo_loading_error():
+     from flask.cli import cli
+ 
+","FlaskGroup does not work when nested in a click.group
+### Expected Behavior
+When using Flask CLI, I came to the case that we have a group of commands for a big program that uses `click`.
+```python
+# main group
+@click.group()
+@click.pass_context
+def my_big_cli_group(ctx):
+    pass
+
+# sub group
+@my_big_cli_group.group()
+@click.pass_context
+def my_nested_group(ctx):
+    pass
+
+# command for sub group
+@my_nested_group.command()
+@click.pass_context
+@click.option('-s', '--start', is_flag=True)
+def my_command(ctx, start):
+    click.echo(start)
+```
+
+The issue comes when nesting my flask app into the bigger group using `cls=FlaskGroup` and passing my `create_app` factory function.
+
+```python
+# flask app sub group
+@my_big_cli_group.group(cls=FlaskGroup, create_app=create_app)
+@click.pass_context
+def my_flask_app(ctx):
+    pass
+```
+
+After running my `setup.py` pointing my entry point to `'my_big_cli = path.to:my_big_cli_group'`, I should expect the app to start once I do:
+```bash
+$ my_big_cli my_flask_app run
+```
+
+### Actual Behavior
+Instead, I get a `flask.cli.NoAppException`. It seems that `create_app` does not get passed on to `Group.group` instances on `click`.
+
+```pytb
+Traceback (most recent call last):
+ File “/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py”, line 540, in list_commands
+   rv.update(info.load_app().cli.list_commands(ctx))
+ File “/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py”, line 393, in load_app
+   ‘Could not locate a Flask application. You did not provide ’
+flask.cli.NoAppException: Could not locate a Flask application. You did not provide the “FLASK_APP” environment variable, and a “wsgi.py” or “app.py” module was not found in the current directory.
+```
+
+### Work around
+If I don't nest the flask app into a group but rather make it a new `click.group`, then after changing my `setup.py` to point to this new entry point as well, everything works as expected.
+
+```python
+# flask app group
+@click.group(cls=FlaskGroup, create_app=create_app)
+@click.pass_context
+def my_flask_app(ctx):
+    pass
+```
+Then
+```bash
+$ my_flask_app run
+```
+works perfectly fine
+
+
+### Environment
+
+* Python version: 3.7.3
+* Flask version: 1.0.3
+* Werkzeug version: 0.15.4
+","There are some bootstrap code in `FlaskGroup.main()`, so I think it is not allowed to nest it in another group, because the function is never called.
+Ah, interesting. Could there be any workaround for this to be allowed? I guess at the end `Flask` should be fully compatible with all `click` functionalities (group `nesting` being one of the main ones).
+Passing create_app as a parameter doesn't work in this case, but you can still use FLASK_APP environment variable to do the trick. Note that some functionalities are still missing, such as dotenv loading.
+I also came across this issue, I dug into the source and was able to make a minor change which *seems* to do the trick. I have yet to test it more thoroughly however, perhaps someone here can figure out if this affects something else.
+
+Quite simply I re-write FlaskGroup and replace `main` with `make_context` (naturally, the call and the `super()`) here https://github.com/pallets/flask/blob/master/src/flask/cli.py#L578-L597
+
+This is because in click, one of the first things that are done in `main` is to call `make_context` with `kwargs` (https://github.com/pallets/click/blob/master/src/click/core.py#L809)
+
+Which ends up here: https://github.com/pallets/click/blob/35f73b8c2c314e56968de8bc483da9a84ac5c53e/src/click/core.py#L712 
+It looks to me like injecting kwargs into this function instead of main should work just as well. In my simple tests, this seems to enable me to run the flask apps using the new FlaskGroup in sub groups.
+
+After additional testing I may consider writing a PR if no one beats me to it.
+@u8sand Thanks a lot for your research!
+
+For anyone else wondering how to avoid this issue, this is the code I used (simplified a bit):
+
+```python3
+class CustomGroup(FlaskGroup):
+    def make_context(self, *args, **extra):
+        obj = extra.get(""obj"")
+        if obj is None:
+            obj = ScriptInfo(create_app=self.create_app, set_debug_flag=self.set_debug_flag)
+        extra[""obj""] = obj
+
+        return super().make_context(*args, **extra)
+
+@click.group(cls=CustomGroup)
+...
+````",2022-06-15T21:14:32Z,2.2,"[""tests/test_cli.py::test_flaskgroup_nested""]","[""tests/test_cli.py::test_cli_name"", ""tests/test_cli.py::test_find_best_app"", ""tests/test_cli.py::test_prepare_import[test-path0-test]"", ""tests/test_cli.py::test_prepare_import[test.py-path1-test]"", ""tests/test_cli.py::test_prepare_import[a/test-path2-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__.py-path3-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__-path4-test]"", ""tests/test_cli.py::test_prepare_import[value5-path5-cliapp.inner1]"", ""tests/test_cli.py::test_prepare_import[value6-path6-cliapp.inner1.inner2]"", ""tests/test_cli.py::test_prepare_import[test.a.b-path7-test.a.b]"", ""tests/test_cli.py::test_prepare_import[value8-path8-cliapp.app]"", ""tests/test_cli.py::test_prepare_import[value9-path9-cliapp.message.txt]"", ""tests/test_cli.py::test_locate_app[cliapp.app-None-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.app-testapp-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-None-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app()-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app2(\""foo\"","", ""tests/test_cli.py::test_locate_app[cliapp.factory-"", ""tests/test_cli.py::test_locate_app_raises[notanapp.py-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp/app-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.app-notanapp]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app2(\""foo\"")]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app(]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-no_app]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.importerrorapp-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.message.txt-None]"", ""tests/test_cli.py::test_locate_app_suppress_raise"", ""tests/test_cli.py::test_get_version"", ""tests/test_cli.py::test_scriptinfo"", ""tests/test_cli.py::test_lazy_load_error"", ""tests/test_cli.py::test_with_appcontext"", ""tests/test_cli.py::test_appgroup"", ""tests/test_cli.py::test_flaskgroup"", ""tests/test_cli.py::test_flaskgroup_debug[True]"", ""tests/test_cli.py::test_flaskgroup_debug[False]"", ""tests/test_cli.py::test_no_command_echo_loading_error"", ""tests/test_cli.py::test_help_echo_loading_error"", ""tests/test_cli.py::test_help_echo_exception"", ""tests/test_cli.py::TestRoutes::test_simple"", ""tests/test_cli.py::TestRoutes::test_all_methods"", ""tests/test_cli.py::TestRoutes::test_no_routes"", ""tests/test_cli.py::test_load_dotenv"", ""tests/test_cli.py::test_dotenv_path"", ""tests/test_cli.py::test_dotenv_optional"", ""tests/test_cli.py::test_disable_dotenv_from_env"", ""tests/test_cli.py::test_run_cert_path"", ""tests/test_cli.py::test_run_cert_adhoc"", ""tests/test_cli.py::test_run_cert_import"", ""tests/test_cli.py::test_run_cert_no_ssl"", ""tests/test_cli.py::test_cli_blueprints"", ""tests/test_cli.py::test_cli_empty""]",98ca00d54532bfdf858fe663f8fb3cc260c2048b
+pallets/flask,pallets__flask-4935,fa1ee7066807c21256e90089731c548b313394d2,"diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -358,6 +358,9 @@ def register(self, app: ""Flask"", options: dict) -> None:
+         :param options: Keyword arguments forwarded from
+             :meth:`~Flask.register_blueprint`.
+ 
++        .. versionchanged:: 2.3
++            Nested blueprints now correctly apply subdomains.
++
+         .. versionchanged:: 2.0.1
+             Nested blueprints are registered with their dotted name.
+             This allows different blueprints with the same name to be
+@@ -453,6 +456,17 @@ def extend(bp_dict, parent_dict):
+         for blueprint, bp_options in self._blueprints:
+             bp_options = bp_options.copy()
+             bp_url_prefix = bp_options.get(""url_prefix"")
++            bp_subdomain = bp_options.get(""subdomain"")
++
++            if bp_subdomain is None:
++                bp_subdomain = blueprint.subdomain
++
++            if state.subdomain is not None and bp_subdomain is not None:
++                bp_options[""subdomain""] = bp_subdomain + ""."" + state.subdomain
++            elif bp_subdomain is not None:
++                bp_options[""subdomain""] = bp_subdomain
++            elif state.subdomain is not None:
++                bp_options[""subdomain""] = state.subdomain
+ 
+             if bp_url_prefix is None:
+                 bp_url_prefix = blueprint.url_prefix
+","diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py
+--- a/tests/test_blueprints.py
++++ b/tests/test_blueprints.py
+@@ -950,6 +950,55 @@ def index():
+     assert response.status_code == 200
+ 
+ 
++def test_nesting_subdomains(app, client) -> None:
++    subdomain = ""api""
++    parent = flask.Blueprint(""parent"", __name__)
++    child = flask.Blueprint(""child"", __name__)
++
++    @child.route(""/child/"")
++    def index():
++        return ""child""
++
++    parent.register_blueprint(child)
++    app.register_blueprint(parent, subdomain=subdomain)
++
++    client.allow_subdomain_redirects = True
++
++    domain_name = ""domain.tld""
++    app.config[""SERVER_NAME""] = domain_name
++    response = client.get(""/child/"", base_url=""http://api."" + domain_name)
++
++    assert response.status_code == 200
++
++
++def test_child_and_parent_subdomain(app, client) -> None:
++    child_subdomain = ""api""
++    parent_subdomain = ""parent""
++    parent = flask.Blueprint(""parent"", __name__)
++    child = flask.Blueprint(""child"", __name__, subdomain=child_subdomain)
++
++    @child.route(""/"")
++    def index():
++        return ""child""
++
++    parent.register_blueprint(child)
++    app.register_blueprint(parent, subdomain=parent_subdomain)
++
++    client.allow_subdomain_redirects = True
++
++    domain_name = ""domain.tld""
++    app.config[""SERVER_NAME""] = domain_name
++    response = client.get(
++        ""/"", base_url=f""http://{child_subdomain}.{parent_subdomain}.{domain_name}""
++    )
++
++    assert response.status_code == 200
++
++    response = client.get(""/"", base_url=f""http://{parent_subdomain}.{domain_name}"")
++
++    assert response.status_code == 404
++
++
+ def test_unique_blueprint_names(app, client) -> None:
+     bp = flask.Blueprint(""bp"", __name__)
+     bp2 = flask.Blueprint(""bp"", __name__)
+","Nested blueprints are not respected when mounted on subdomains
+Hello, and thanks for all your work 🙏🏻 
+
+Nested blueprints [as described in the docs](https://flask.palletsprojects.com/en/2.2.x/blueprints/#nesting-blueprints) work perfectly fine when using `url_prefix`. However, when mounting the parent blueprint using a subdomain, the child routes are not accessible.
+
+```python
+from flask import Flask
+from flask import Blueprint
+
+app = Flask(__name__)
+app.config[""SERVER_NAME""] = ""localhost:5000""
+parent = Blueprint(""parent"", __name__)
+child = Blueprint(""child"", __name__)
+
+@app.route('/')
+def index():
+    return ""index""
+
+@parent.route('/')
+def parent_index():
+    return ""parent""
+
+@child.route('/child/')
+def child_index():
+    return ""child""
+
+parent.register_blueprint(child)
+app.register_blueprint(parent, subdomain=""api"")
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
+```
+
+The index route works as expected:
+
+```
+❯ http http://localhost:5000/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 5
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:44:10 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+index
+```
+
+So does the parent route in the subdomain:
+
+```
+❯ http http://api.localhost:5000/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 6
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:44:06 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+parent
+```
+
+But the child responds with a 404:
+
+```
+❯ http http://api.localhost:5000/child/
+HTTP/1.1 404 NOT FOUND
+Connection: close
+Content-Length: 207
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:45:42 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+<!doctype html>
+<html lang=en>
+<title>404 Not Found</title>
+<h1>Not Found</h1>
+<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>
+```
+
+If we change the `subdomain=""api""` for `url_prefix=""/api""` when registering the blueprint however everything works as expected:
+
+```
+❯ http http://localhost:5000/api/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 6
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:46:53 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+parent
+
+❯ http http://localhost:5000/api/child/
+HTTP/1.1 200 OK
+Connection: close
+Content-Length: 5
+Content-Type: text/html; charset=utf-8
+Date: Tue, 04 Oct 2022 10:46:59 GMT
+Server: Werkzeug/2.2.2 Python/3.10.4
+
+child
+```
+
+This was surprising to me as I expected the same nesting to apply regardless of whether the parent is mounted using a subdomain or a URL prefix. Am I missing something?
+
+Environment:
+
+- Python version: 3.10
+- Flask version: 2.2.2
+
+","It looks like if you request `http://localhost:5000/child/`, you'll get 200 OK.
+
+It means that when registering child blueprints, they don't respect the subdomain set by the parent.
+
+I submitted a PR at #4855.",2023-01-04T16:50:46Z,2.3,"[""tests/test_blueprints.py::test_nesting_subdomains"", ""tests/test_blueprints.py::test_child_and_parent_subdomain""]","[""tests/test_blueprints.py::test_templates_list"", ""tests/test_blueprints.py::test_dotted_name_not_allowed"", ""tests/test_blueprints.py::test_route_decorator_custom_endpoint_with_dots"", ""tests/test_blueprints.py::test_template_filter"", ""tests/test_blueprints.py::test_add_template_filter"", ""tests/test_blueprints.py::test_template_filter_with_name"", ""tests/test_blueprints.py::test_add_template_filter_with_name"", ""tests/test_blueprints.py::test_template_test"", ""tests/test_blueprints.py::test_add_template_test"", ""tests/test_blueprints.py::test_template_test_with_name"", ""tests/test_blueprints.py::test_add_template_test_with_name"", ""tests/test_blueprints.py::test_template_global"", ""tests/test_blueprints.py::test_unique_blueprint_names"", ""tests/test_blueprints.py::test_self_registration""]",182ce3dd15dfa3537391c3efaf9c3ff407d134d4
+pallets/flask,pallets__flask-4992,4c288bc97ea371817199908d0d9b12de9dae327e,"diff --git a/src/flask/config.py b/src/flask/config.py
+--- a/src/flask/config.py
++++ b/src/flask/config.py
+@@ -234,6 +234,7 @@ def from_file(
+         filename: str,
+         load: t.Callable[[t.IO[t.Any]], t.Mapping],
+         silent: bool = False,
++        text: bool = True,
+     ) -> bool:
+         """"""Update the values in the config from a file that is loaded
+         using the ``load`` parameter. The loaded data is passed to the
+@@ -244,8 +245,8 @@ def from_file(
+             import json
+             app.config.from_file(""config.json"", load=json.load)
+ 
+-            import toml
+-            app.config.from_file(""config.toml"", load=toml.load)
++            import tomllib
++            app.config.from_file(""config.toml"", load=tomllib.load, text=False)
+ 
+         :param filename: The path to the data file. This can be an
+             absolute path or relative to the config root path.
+@@ -254,14 +255,18 @@ def from_file(
+         :type load: ``Callable[[Reader], Mapping]`` where ``Reader``
+             implements a ``read`` method.
+         :param silent: Ignore the file if it doesn't exist.
++        :param text: Open the file in text or binary mode.
+         :return: ``True`` if the file was loaded successfully.
+ 
++        .. versionchanged:: 2.3
++            The ``text`` parameter was added.
++
+         .. versionadded:: 2.0
+         """"""
+         filename = os.path.join(self.root_path, filename)
+ 
+         try:
+-            with open(filename) as f:
++            with open(filename, ""r"" if text else ""rb"") as f:
+                 obj = load(f)
+         except OSError as e:
+             if silent and e.errno in (errno.ENOENT, errno.EISDIR):
+","diff --git a/tests/static/config.toml b/tests/static/config.toml
+new file mode 100644
+--- /dev/null
++++ b/tests/static/config.toml
+@@ -0,0 +1,2 @@
++TEST_KEY=""foo""
++SECRET_KEY=""config""
+diff --git a/tests/test_config.py b/tests/test_config.py
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -6,7 +6,6 @@
+ 
+ import flask
+ 
+-
+ # config keys used for the TestConfig
+ TEST_KEY = ""foo""
+ SECRET_KEY = ""config""
+@@ -30,13 +29,23 @@ def test_config_from_object():
+     common_object_test(app)
+ 
+ 
+-def test_config_from_file():
++def test_config_from_file_json():
+     app = flask.Flask(__name__)
+     current_dir = os.path.dirname(os.path.abspath(__file__))
+     app.config.from_file(os.path.join(current_dir, ""static"", ""config.json""), json.load)
+     common_object_test(app)
+ 
+ 
++def test_config_from_file_toml():
++    tomllib = pytest.importorskip(""tomllib"", reason=""tomllib added in 3.11"")
++    app = flask.Flask(__name__)
++    current_dir = os.path.dirname(os.path.abspath(__file__))
++    app.config.from_file(
++        os.path.join(current_dir, ""static"", ""config.toml""), tomllib.load, text=False
++    )
++    common_object_test(app)
++
++
+ def test_from_prefixed_env(monkeypatch):
+     monkeypatch.setenv(""FLASK_STRING"", ""value"")
+     monkeypatch.setenv(""FLASK_BOOL"", ""true"")
+","Add a file mode parameter to flask.Config.from_file()
+Python 3.11 introduced native TOML support with the `tomllib` package. This could work nicely with the `flask.Config.from_file()` method as an easy way to load TOML config files:
+
+```python
+app.config.from_file(""config.toml"", tomllib.load)
+```
+
+However, `tomllib.load()` takes an object readable in binary mode, while `flask.Config.from_file()` opens a file in text mode, resulting in this error:
+
+```
+TypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`
+```
+
+We can get around this with a more verbose expression, like loading from a file opened with the built-in `open()` function and passing the `dict` to `app.Config.from_mapping()`:
+
+```python
+# We have to repeat the path joining that from_file() does
+with open(os.path.join(app.config.root_path, ""config.toml""), ""rb"") as file:
+    app.config.from_mapping(tomllib.load(file))
+```
+
+But adding a file mode parameter to `flask.Config.from_file()` would enable the use of a simpler expression. E.g.:
+
+```python
+app.config.from_file(""config.toml"", tomllib.load, mode=""b"")
+```
+
+","You can also use:
+
+```python
+app.config.from_file(""config.toml"", lambda f: tomllib.load(f.buffer))
+```
+Thanks - I was looking for another way to do it. I'm happy with that for now, although it's worth noting this about `io.TextIOBase.buffer` from the docs:
+
+> This is not part of the [TextIOBase](https://docs.python.org/3/library/io.html#io.TextIOBase) API and may not exist in some implementations.
+Oh, didn't mean for you to close this, that was just a shorter workaround. I think a `text=True` parameter would be better, easier to use `True` or `False` rather than mode strings. Some libraries, like `tomllib`, have _Opinions_ about whether text or bytes are correct for parsing files, and we can accommodate that.
+can i work on this?
+No need to ask to work on an issue. As long as the issue is not assigned to anyone and doesn't have have a linked open PR (both can be seen in the sidebar), anyone is welcome to work on any issue.",2023-02-22T14:00:17Z,2.3,"[""tests/test_config.py::test_config_from_file_toml""]","[""tests/test_config.py::test_config_from_pyfile"", ""tests/test_config.py::test_config_from_object"", ""tests/test_config.py::test_config_from_file_json"", ""tests/test_config.py::test_from_prefixed_env"", ""tests/test_config.py::test_from_prefixed_env_custom_prefix"", ""tests/test_config.py::test_from_prefixed_env_nested"", ""tests/test_config.py::test_config_from_mapping"", ""tests/test_config.py::test_config_from_class"", ""tests/test_config.py::test_config_from_envvar"", ""tests/test_config.py::test_config_from_envvar_missing"", ""tests/test_config.py::test_config_missing"", ""tests/test_config.py::test_config_missing_file"", ""tests/test_config.py::test_custom_config_class"", ""tests/test_config.py::test_session_lifetime"", ""tests/test_config.py::test_get_namespace"", ""tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]"", ""tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]"", ""tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]""]",182ce3dd15dfa3537391c3efaf9c3ff407d134d4
+pallets/flask,pallets__flask-5014,7ee9ceb71e868944a46e1ff00b506772a53a4f1d,"diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -190,6 +190,9 @@ def __init__(
+             root_path=root_path,
+         )
+ 
++        if not name:
++            raise ValueError(""'name' may not be empty."")
++
+         if ""."" in name:
+             raise ValueError(""'name' may not contain a dot '.' character."")
+ 
+","diff --git a/tests/test_blueprints.py b/tests/test_blueprints.py
+--- a/tests/test_blueprints.py
++++ b/tests/test_blueprints.py
+@@ -256,6 +256,11 @@ def test_dotted_name_not_allowed(app, client):
+         flask.Blueprint(""app.ui"", __name__)
+ 
+ 
++def test_empty_name_not_allowed(app, client):
++    with pytest.raises(ValueError):
++        flask.Blueprint("""", __name__)
++
++
+ def test_dotted_names_from_app(app, client):
+     test = flask.Blueprint(""test"", __name__)
+ 
+","Require a non-empty name for Blueprints
+Things do not work correctly if a Blueprint is given an empty name (e.g. #4944).
+It would be helpful if a `ValueError` was raised when trying to do that.
+",,2023-03-04T18:36:21Z,2.3,"[""tests/test_blueprints.py::test_empty_name_not_allowed""]","[""tests/test_blueprints.py::test_blueprint_specific_error_handling"", ""tests/test_blueprints.py::test_blueprint_specific_user_error_handling"", ""tests/test_blueprints.py::test_blueprint_app_error_handling"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[-/-/]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/--/]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/-/-/]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo--/foo]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/--/foo/]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[-/bar-/bar]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-/bar-/foo/bar]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-bar-/foo/bar]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo-/bar-/foo/bar]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-//bar-/foo/bar]"", ""tests/test_blueprints.py::test_blueprint_prefix_slash[/foo//-/bar-/foo/bar]"", ""tests/test_blueprints.py::test_blueprint_url_defaults"", ""tests/test_blueprints.py::test_blueprint_url_processors"", ""tests/test_blueprints.py::test_templates_and_static"", ""tests/test_blueprints.py::test_default_static_max_age"", ""tests/test_blueprints.py::test_templates_list"", ""tests/test_blueprints.py::test_dotted_name_not_allowed"", ""tests/test_blueprints.py::test_dotted_names_from_app"", ""tests/test_blueprints.py::test_empty_url_defaults"", ""tests/test_blueprints.py::test_route_decorator_custom_endpoint"", ""tests/test_blueprints.py::test_route_decorator_custom_endpoint_with_dots"", ""tests/test_blueprints.py::test_endpoint_decorator"", ""tests/test_blueprints.py::test_template_filter"", ""tests/test_blueprints.py::test_add_template_filter"", ""tests/test_blueprints.py::test_template_filter_with_name"", ""tests/test_blueprints.py::test_add_template_filter_with_name"", ""tests/test_blueprints.py::test_template_filter_with_template"", ""tests/test_blueprints.py::test_template_filter_after_route_with_template"", ""tests/test_blueprints.py::test_add_template_filter_with_template"", ""tests/test_blueprints.py::test_template_filter_with_name_and_template"", ""tests/test_blueprints.py::test_add_template_filter_with_name_and_template"", ""tests/test_blueprints.py::test_template_test"", ""tests/test_blueprints.py::test_add_template_test"", ""tests/test_blueprints.py::test_template_test_with_name"", ""tests/test_blueprints.py::test_add_template_test_with_name"", ""tests/test_blueprints.py::test_template_test_with_template"", ""tests/test_blueprints.py::test_template_test_after_route_with_template"", ""tests/test_blueprints.py::test_add_template_test_with_template"", ""tests/test_blueprints.py::test_template_test_with_name_and_template"", ""tests/test_blueprints.py::test_add_template_test_with_name_and_template"", ""tests/test_blueprints.py::test_context_processing"", ""tests/test_blueprints.py::test_template_global"", ""tests/test_blueprints.py::test_request_processing"", ""tests/test_blueprints.py::test_app_request_processing"", ""tests/test_blueprints.py::test_app_url_processors"", ""tests/test_blueprints.py::test_nested_blueprint"", ""tests/test_blueprints.py::test_nested_callback_order"", ""tests/test_blueprints.py::test_nesting_url_prefixes[/parent-/child-None-None]"", ""tests/test_blueprints.py::test_nesting_url_prefixes[/parent-None-None-/child]"", ""tests/test_blueprints.py::test_nesting_url_prefixes[None-None-/parent-/child]"", ""tests/test_blueprints.py::test_nesting_url_prefixes[/other-/something-/parent-/child]"", ""tests/test_blueprints.py::test_nesting_subdomains"", ""tests/test_blueprints.py::test_child_and_parent_subdomain"", ""tests/test_blueprints.py::test_unique_blueprint_names"", ""tests/test_blueprints.py::test_self_registration"", ""tests/test_blueprints.py::test_blueprint_renaming""]",182ce3dd15dfa3537391c3efaf9c3ff407d134d4
+pallets/flask,pallets__flask-5063,182ce3dd15dfa3537391c3efaf9c3ff407d134d4,"diff --git a/src/flask/cli.py b/src/flask/cli.py
+--- a/src/flask/cli.py
++++ b/src/flask/cli.py
+@@ -9,7 +9,7 @@
+ import traceback
+ import typing as t
+ from functools import update_wrapper
+-from operator import attrgetter
++from operator import itemgetter
+ 
+ import click
+ from click.core import ParameterSource
+@@ -989,49 +989,62 @@ def shell_command() -> None:
+ @click.option(
+     ""--sort"",
+     ""-s"",
+-    type=click.Choice((""endpoint"", ""methods"", ""rule"", ""match"")),
++    type=click.Choice((""endpoint"", ""methods"", ""domain"", ""rule"", ""match"")),
+     default=""endpoint"",
+     help=(
+-        'Method to sort routes by. ""match"" is the order that Flask will match '
+-        ""routes when dispatching a request.""
++        ""Method to sort routes by. 'match' is the order that Flask will match routes""
++        "" when dispatching a request.""
+     ),
+ )
+ @click.option(""--all-methods"", is_flag=True, help=""Show HEAD and OPTIONS methods."")
+ @with_appcontext
+ def routes_command(sort: str, all_methods: bool) -> None:
+     """"""Show all registered routes with endpoints and methods.""""""
+-
+     rules = list(current_app.url_map.iter_rules())
++
+     if not rules:
+         click.echo(""No routes were registered."")
+         return
+ 
+-    ignored_methods = set(() if all_methods else (""HEAD"", ""OPTIONS""))
++    ignored_methods = set() if all_methods else {""HEAD"", ""OPTIONS""}
++    host_matching = current_app.url_map.host_matching
++    has_domain = any(rule.host if host_matching else rule.subdomain for rule in rules)
++    rows = []
+ 
+-    if sort in (""endpoint"", ""rule""):
+-        rules = sorted(rules, key=attrgetter(sort))
+-    elif sort == ""methods"":
+-        rules = sorted(rules, key=lambda rule: sorted(rule.methods))  # type: ignore
++    for rule in rules:
++        row = [
++            rule.endpoint,
++            "", "".join(sorted((rule.methods or set()) - ignored_methods)),
++        ]
+ 
+-    rule_methods = [
+-        "", "".join(sorted(rule.methods - ignored_methods))  # type: ignore
+-        for rule in rules
+-    ]
++        if has_domain:
++            row.append((rule.host if host_matching else rule.subdomain) or """")
+ 
+-    headers = (""Endpoint"", ""Methods"", ""Rule"")
+-    widths = (
+-        max(len(rule.endpoint) for rule in rules),
+-        max(len(methods) for methods in rule_methods),
+-        max(len(rule.rule) for rule in rules),
+-    )
+-    widths = [max(len(h), w) for h, w in zip(headers, widths)]
+-    row = ""{{0:<{0}}}  {{1:<{1}}}  {{2:<{2}}}"".format(*widths)
++        row.append(rule.rule)
++        rows.append(row)
++
++    headers = [""Endpoint"", ""Methods""]
++    sorts = [""endpoint"", ""methods""]
++
++    if has_domain:
++        headers.append(""Host"" if host_matching else ""Subdomain"")
++        sorts.append(""domain"")
++
++    headers.append(""Rule"")
++    sorts.append(""rule"")
++
++    try:
++        rows.sort(key=itemgetter(sorts.index(sort)))
++    except ValueError:
++        pass
+ 
+-    click.echo(row.format(*headers).strip())
+-    click.echo(row.format(*(""-"" * width for width in widths)))
++    rows.insert(0, headers)
++    widths = [max(len(row[i]) for row in rows) for i in range(len(headers))]
++    rows.insert(1, [""-"" * w for w in widths])
++    template = ""  "".join(f""{{{i}:<{w}}}"" for i, w in enumerate(widths))
+ 
+-    for rule, methods in zip(rules, rule_methods):
+-        click.echo(row.format(rule.endpoint, methods, rule.rule).rstrip())
++    for row in rows:
++        click.echo(template.format(*row))
+ 
+ 
+ cli = FlaskGroup(
+","diff --git a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -433,16 +433,12 @@ class TestRoutes:
+     @pytest.fixture
+     def app(self):
+         app = Flask(__name__)
+-        app.testing = True
+-
+-        @app.route(""/get_post/<int:x>/<int:y>"", methods=[""GET"", ""POST""])
+-        def yyy_get_post(x, y):
+-            pass
+-
+-        @app.route(""/zzz_post"", methods=[""POST""])
+-        def aaa_post():
+-            pass
+-
++        app.add_url_rule(
++            ""/get_post/<int:x>/<int:y>"",
++            methods=[""GET"", ""POST""],
++            endpoint=""yyy_get_post"",
++        )
++        app.add_url_rule(""/zzz_post"", methods=[""POST""], endpoint=""aaa_post"")
+         return app
+ 
+     @pytest.fixture
+@@ -450,17 +446,6 @@ def invoke(self, app, runner):
+         cli = FlaskGroup(create_app=lambda: app)
+         return partial(runner.invoke, cli)
+ 
+-    @pytest.fixture
+-    def invoke_no_routes(self, runner):
+-        def create_app():
+-            app = Flask(__name__, static_folder=None)
+-            app.testing = True
+-
+-            return app
+-
+-        cli = FlaskGroup(create_app=create_app)
+-        return partial(runner.invoke, cli)
+-
+     def expect_order(self, order, output):
+         # skip the header and match the start of each row
+         for expect, line in zip(order, output.splitlines()[2:]):
+@@ -493,11 +478,31 @@ def test_all_methods(self, invoke):
+         output = invoke([""routes"", ""--all-methods""]).output
+         assert ""GET, HEAD, OPTIONS, POST"" in output
+ 
+-    def test_no_routes(self, invoke_no_routes):
+-        result = invoke_no_routes([""routes""])
++    def test_no_routes(self, runner):
++        app = Flask(__name__, static_folder=None)
++        cli = FlaskGroup(create_app=lambda: app)
++        result = runner.invoke(cli, [""routes""])
+         assert result.exit_code == 0
+         assert ""No routes were registered."" in result.output
+ 
++    def test_subdomain(self, runner):
++        app = Flask(__name__, static_folder=None)
++        app.add_url_rule(""/a"", subdomain=""a"", endpoint=""a"")
++        app.add_url_rule(""/b"", subdomain=""b"", endpoint=""b"")
++        cli = FlaskGroup(create_app=lambda: app)
++        result = runner.invoke(cli, [""routes""])
++        assert result.exit_code == 0
++        assert ""Subdomain"" in result.output
++
++    def test_host(self, runner):
++        app = Flask(__name__, static_folder=None, host_matching=True)
++        app.add_url_rule(""/a"", host=""a"", endpoint=""a"")
++        app.add_url_rule(""/b"", host=""b"", endpoint=""b"")
++        cli = FlaskGroup(create_app=lambda: app)
++        result = runner.invoke(cli, [""routes""])
++        assert result.exit_code == 0
++        assert ""Host"" in result.output
++
+ 
+ def dotenv_not_available():
+     try:
+","Flask routes to return domain/sub-domains information
+Currently when checking **flask routes** it provides all routes but **it is no way to see which routes are assigned to which subdomain**.
+
+**Default server name:**
+SERVER_NAME: 'test.local'
+
+**Domains (sub-domains):**
+test.test.local
+admin.test.local
+test.local
+
+**Adding blueprints:**
+app.register_blueprint(admin_blueprint,url_prefix='',subdomain='admin')
+app.register_blueprint(test_subdomain_blueprint,url_prefix='',subdomain='test')
+
+
+```
+$ flask routes
+ * Tip: There are .env or .flaskenv files present. Do ""pip install python-dotenv"" to use them.
+Endpoint                                                 Methods    Rule
+-------------------------------------------------------  ---------  ------------------------------------------------
+admin_blueprint.home                                      GET        /home
+test_subdomain_blueprint.home                             GET        /home
+static                                                    GET        /static/<path:filename>
+...
+```
+
+
+**Feature request**
+It will be good to see something like below (that will make more clear which route for which subdomain, because now need to go and check configuration).
+**If it is not possible to fix routes**, can you add or tell which method(s) should be used to get below information from flask? 
+
+```
+$ flask routes
+ * Tip: There are .env or .flaskenv files present. Do ""pip install python-dotenv"" to use them.
+Domain                Endpoint                                             Methods    Rule
+-----------------   ----------------------------------------------------  ----------  ------------------------------------------------
+admin.test.local     admin_blueprint.home                                  GET        /home
+test.test.local      test_subdomain_blueprint.home                         GET        /home
+test.local           static                                                GET        /static/<path:filename>
+...
+```
+
+",,2023-04-14T16:36:54Z,2.3,"[""tests/test_cli.py::TestRoutes::test_subdomain"", ""tests/test_cli.py::TestRoutes::test_host""]","[""tests/test_cli.py::test_cli_name"", ""tests/test_cli.py::test_find_best_app"", ""tests/test_cli.py::test_prepare_import[test-path0-test]"", ""tests/test_cli.py::test_prepare_import[test.py-path1-test]"", ""tests/test_cli.py::test_prepare_import[a/test-path2-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__.py-path3-test]"", ""tests/test_cli.py::test_prepare_import[test/__init__-path4-test]"", ""tests/test_cli.py::test_prepare_import[value5-path5-cliapp.inner1]"", ""tests/test_cli.py::test_prepare_import[value6-path6-cliapp.inner1.inner2]"", ""tests/test_cli.py::test_prepare_import[test.a.b-path7-test.a.b]"", ""tests/test_cli.py::test_prepare_import[value8-path8-cliapp.app]"", ""tests/test_cli.py::test_prepare_import[value9-path9-cliapp.message.txt]"", ""tests/test_cli.py::test_locate_app[cliapp.app-None-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.app-testapp-testapp]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-None-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app()-app]"", ""tests/test_cli.py::test_locate_app[cliapp.factory-create_app2(\""foo\"","", ""tests/test_cli.py::test_locate_app[cliapp.factory-"", ""tests/test_cli.py::test_locate_app_raises[notanapp.py-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp/app-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.app-notanapp]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app2(\""foo\"")]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-create_app(]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.factory-no_app]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.importerrorapp-None]"", ""tests/test_cli.py::test_locate_app_raises[cliapp.message.txt-None]"", ""tests/test_cli.py::test_locate_app_suppress_raise"", ""tests/test_cli.py::test_get_version"", ""tests/test_cli.py::test_scriptinfo"", ""tests/test_cli.py::test_app_cli_has_app_context"", ""tests/test_cli.py::test_with_appcontext"", ""tests/test_cli.py::test_appgroup_app_context"", ""tests/test_cli.py::test_flaskgroup_app_context"", ""tests/test_cli.py::test_flaskgroup_debug[True]"", ""tests/test_cli.py::test_flaskgroup_debug[False]"", ""tests/test_cli.py::test_flaskgroup_nested"", ""tests/test_cli.py::test_no_command_echo_loading_error"", ""tests/test_cli.py::test_help_echo_loading_error"", ""tests/test_cli.py::test_help_echo_exception"", ""tests/test_cli.py::TestRoutes::test_simple"", ""tests/test_cli.py::TestRoutes::test_sort"", ""tests/test_cli.py::TestRoutes::test_all_methods"", ""tests/test_cli.py::TestRoutes::test_no_routes"", ""tests/test_cli.py::test_load_dotenv"", ""tests/test_cli.py::test_dotenv_path"", ""tests/test_cli.py::test_dotenv_optional"", ""tests/test_cli.py::test_disable_dotenv_from_env"", ""tests/test_cli.py::test_run_cert_path"", ""tests/test_cli.py::test_run_cert_adhoc"", ""tests/test_cli.py::test_run_cert_import"", ""tests/test_cli.py::test_run_cert_no_ssl"", ""tests/test_cli.py::test_cli_blueprints"", ""tests/test_cli.py::test_cli_empty""]",182ce3dd15dfa3537391c3efaf9c3ff407d134d4
